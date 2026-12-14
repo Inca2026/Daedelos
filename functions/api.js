@@ -43,6 +43,14 @@ export async function onRequestGet(context) {
     return Response.json({ channels: results || [] });
   }
 
+  if (action === "bots") {
+    const roomId = url.searchParams.get("roomId");
+    const { results } = await env.DB.prepare(
+      "SELECT * FROM bots WHERE room_id = ? ORDER BY id ASC"
+    ).bind(roomId).all();
+    return Response.json({ bots: results || [] });
+  }
+
   if (action === "room_members") {
     const roomId = url.searchParams.get("roomId");
     const room = await env.DB.prepare("SELECT owner, members FROM rooms WHERE id = ?").bind(roomId).first();
@@ -55,7 +63,10 @@ export async function onRequestGet(context) {
       ).bind(u).first();
       profiles.push(p || { username: u, display_name: u, avatar_url: "" });
     }
-    return Response.json({ owner: room.owner, members: profiles });
+    const { results: botRows } = await env.DB.prepare(
+      "SELECT username, display_name, tag, avatar_url FROM bots WHERE room_id = ?"
+    ).bind(roomId).all();
+    return Response.json({ owner: room.owner, members: profiles, bots: botRows || [] });
   }
 
   if (action === "messages") {
@@ -63,14 +74,14 @@ export async function onRequestGet(context) {
     const channelId = url.searchParams.get("channelId");
     if (channelId && channelId !== "null") {
       const { results } = await env.DB.prepare(
-        `SELECT m.id, m.sender, m.content, m.created_at, u.display_name, u.avatar_url
+        `SELECT m.id, m.sender, m.content, m.created_at, m.bot_tag, m.bot_avatar, m.embed_json, u.display_name, u.avatar_url
          FROM messages m LEFT JOIN users u ON m.sender = u.username
          WHERE m.channel_id = ? ORDER BY m.id ASC LIMIT 100`
       ).bind(channelId).all();
       return Response.json({ messages: results || [] });
     } else if (roomId && roomId !== "null") {
       const { results } = await env.DB.prepare(
-        `SELECT m.id, m.sender, m.content, m.created_at, u.display_name, u.avatar_url
+        `SELECT m.id, m.sender, m.content, m.created_at, m.bot_tag, m.bot_avatar, m.embed_json, u.display_name, u.avatar_url
          FROM messages m LEFT JOIN users u ON m.sender = u.username
          WHERE m.room_id = ? AND m.channel_id IS NULL ORDER BY m.id ASC LIMIT 100`
       ).bind(roomId).all();
@@ -79,7 +90,7 @@ export async function onRequestGet(context) {
       const u1 = url.searchParams.get("u1");
       const u2 = url.searchParams.get("u2");
       const { results } = await env.DB.prepare(
-        `SELECT m.id, m.sender, m.receiver, m.content, m.created_at, u.display_name, u.avatar_url
+        `SELECT m.id, m.sender, m.receiver, m.content, m.created_at, m.bot_tag, m.bot_avatar, m.embed_json, u.display_name, u.avatar_url
          FROM messages m LEFT JOIN users u ON m.sender = u.username
          WHERE m.room_id IS NULL AND ((m.sender = ? AND m.receiver = ?) OR (m.sender = ? AND m.receiver = ?))
          ORDER BY m.id ASC LIMIT 100`
@@ -166,6 +177,28 @@ export async function onRequestPost(context) {
     return Response.json({ ok: true });
   }
 
+  if (body.action === "upload_bot") {
+    const room = await env.DB.prepare("SELECT owner FROM rooms WHERE id = ?").bind(body.roomId).first();
+    if (!room || room.owner !== body.username) return Response.json({ error: "Owner only" }, { status: 403 });
+    await env.DB.prepare(
+      "INSERT INTO bots (room_id, username, display_name, tag, avatar_url, code, extra_files) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    ).bind(
+      body.roomId,
+      body.botUsername,
+      body.displayName || body.botUsername,
+      (body.tag || "BOT").toUpperCase().slice(0, 8),
+      body.avatarUrl || "",
+      body.code,
+      body.extraFiles || "{}"
+    ).run();
+    return Response.json({ ok: true });
+  }
+
+  if (body.action === "delete_bot") {
+    await env.DB.prepare("DELETE FROM bots WHERE id = ?").bind(body.botId).run();
+    return Response.json({ ok: true });
+  }
+
   if (body.action === "invite_room") {
     const room = await env.DB.prepare("SELECT members FROM rooms WHERE id = ?").bind(body.roomId).first();
     const userExists = await env.DB.prepare("SELECT username FROM users WHERE username = ?").bind(body.invitee).first();
@@ -228,8 +261,17 @@ export async function onRequestPost(context) {
 
   if (body.action === "send") {
     await env.DB.prepare(
-      "INSERT INTO messages (sender, receiver, content, room_id, channel_id) VALUES (?, ?, ?, ?, ?)"
-    ).bind(body.sender, body.receiver || "", body.content, body.roomId || null, body.channelId || null).run();
+      "INSERT INTO messages (sender, receiver, content, room_id, channel_id, bot_tag, bot_avatar, embed_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(
+      body.sender,
+      body.receiver || "",
+      body.content || "",
+      body.roomId || null,
+      body.channelId || null,
+      body.botTag || "",
+      body.botAvatar || "",
+      body.embedJson || ""
+    ).run();
     return Response.json({ ok: true });
   }
 
