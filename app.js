@@ -4,25 +4,23 @@ peerScript.src = ["https://", "unpkg.com/", "peerjs@1.5.4/", "dist/", "peerjs.mi
 document.head.appendChild(peerScript);
 
 let currentUser = null;
-let selectedUser = null;
+let myProfile = {};
+let activeChat = null;
+let friendsCache = [];
+let roomsCache = [];
 let peer = null;
 let currentCall = null;
 let localStream = null;
 let incomingCallObj = null;
-let pollInterval = null;
 
 const PEER_PREFIX = "daedelos-v1-";
+const DEFAULT_AVATAR = "data:image/svg+xml;utf8,<svg xmlns='http://w3.org' width='100' height='100'><rect width='100' height='100' fill='%23dc2626'/></svg>";
 
-// DOM Elements
-const authScreen = document.getElementById("auth-screen");
-const appScreen = document.getElementById("app-screen");
-const authError = document.getElementById("auth-error");
-
-// --- AUTHENTICATION ---
+// --- AUTH ---
 async function handleAuth(action) {
   const username = document.getElementById("auth-username").value.trim().toLowerCase();
   const password = document.getElementById("auth-password").value;
-  if (!username || !password) return (authError.textContent = "Enter username and password.");
+  if (!username || !password) return (document.getElementById("auth-error").textContent = "Fill in all fields.");
 
   const res = await fetch("/api", {
     method: "POST",
@@ -30,11 +28,7 @@ async function handleAuth(action) {
     body: JSON.stringify({ action, username, password }),
   });
   const data = await res.json();
-
-  if (!res.ok) {
-    authError.textContent = data.error || "Authentication failed";
-    return;
-  }
+  if (!res.ok) return (document.getElementById("auth-error").textContent = data.error || "Auth failed");
 
   currentUser = data.username;
   startApp();
@@ -44,45 +38,321 @@ document.getElementById("btn-login").onclick = () => handleAuth("login");
 document.getElementById("btn-register").onclick = () => handleAuth("register");
 document.getElementById("btn-logout").onclick = () => location.reload();
 
-// --- APP INITIALIZATION ---
-function startApp() {
-  authScreen.classList.add("hidden");
-  appScreen.classList.remove("hidden");
-  document.getElementById("current-user-badge").textContent = currentUser;
+// --- INIT ---
+async function startApp() {
+  document.getElementById("auth-screen").classList.add("hidden");
+  document.getElementById("app-screen").classList.remove("hidden");
 
   initPeer();
-  loadUsers();
-  pollInterval = setInterval(() => {
-    loadUsers();
-    if (selectedUser) loadMessages();
+  await loadMyProfile();
+  await refreshSidebar();
+
+  setInterval(() => {
+    refreshSidebar();
+    if (activeChat) loadMessages();
   }, 2500);
 }
 
-// --- PEERJS (VOICE, VIDEO & SCREEN SHARE) ---
+async function loadMyProfile() {
+  const res = await fetch(`/api?action=profile&username=${currentUser}`);
+  const data = await res.json();
+  myProfile = data.user || { username: currentUser, display_name: currentUser };
+
+  document.getElementById("my-display-name").textContent = myProfile.display_name || currentUser;
+  document.getElementById("my-username-tag").textContent = `@${currentUser}`;
+  document.getElementById("my-avatar-thumb").src = myProfile.avatar_url || DEFAULT_AVATAR;
+}
+// --- SIDEBAR: FRIENDS, REQUESTS, GROUPS & SERVERS ---
+async function refreshSidebar() {
+  const [fRes, rRes] = await Promise.all([
+    fetch(`/api?action=friends&me=${currentUser}`),
+    fetch(`/api?action=rooms&me=${currentUser}`),
+  ]);
+  const fData = await fRes.json();
+  const rData = await rRes.json();
+
+  const allLinks = fData.friends || [];
+  roomsCache = rData.rooms || [];
+
+  const incoming = allLinks.filter((f) => f.receiver === currentUser && f.status === "pending");
+  const pendingSec = document.getElementById("pending-section");
+  const pendingList = document.getElementById("pending-list");
+  pendingList.innerHTML = "";
+
+  if (incoming.length > 0) {
+    pendingSec.classList.remove("hidden");
+    incoming.forEach((req) => {
+      const li = document.createElement("li");
+      li.innerHTML = `<span>@${req.sender}</span>
+        <span class="req-actions">
+          <button class="btn-primary" onclick="respondFriend(${req.id}, true)">✓</button>
+          <button class="btn-danger" onclick="respondFriend(${req.id}, false)">✕</button>
+        </span>`;
+      pendingList.appendChild(li);
+    });
+  } else {
+    pendingSec.classList.add("hidden");
+  }
+
+  friendsCache = allLinks
+    .filter((f) => f.status === "accepted")
+    .map((f) => (f.sender === currentUser ? f.receiver : f.sender));
+
+  const friendList = document.getElementById("friend-list");
+  friendList.innerHTML = "";
+  friendsCache.forEach((friend) => {
+    const li = document.createElement("li");
+    li.textContent = `@${friend}`;
+    if (activeChat?.type === "dm" && activeChat.target === friend) li.classList.add("active");
+    li.onclick = () => openDM(friend);
+    friendList.appendChild(li);
+  });
+
+  const groupList = document.getElementById("group-list");
+  const serverList = document.getElementById("server-list");
+  groupList.innerHTML = "";
+  serverList.innerHTML = "";
+
+  roomsCache.forEach((room) => {
+    if (room.type === "group") {
+      const li = document.createElement("li");
+      li.textContent = `# ${room.name}`;
+      if (activeChat?.type === "room" && activeChat.room.id === room.id) li.classList.add("active");
+      li.onclick = () => openRoom(room);
+      groupList.appendChild(li);
+    } else {
+      const btn = document.createElement("button");
+      btn.className = "rail-icon";
+      btn.title = room.name;
+      btn.textContent = room.name.slice(0, 2).toUpperCase();
+      if (activeChat?.type === "room" && activeChat.room.id === room.id) btn.classList.add("active");
+      btn.onclick = () => openRoom(room);
+      serverList.appendChild(btn);
+    }
+  });
+}
+
+document.getElementById("btn-send-friend").onclick = async () => {
+  const input = document.getElementById("friend-search-input");
+  const receiver = input.value.trim().toLowerCase().replace(/^@/, "");
+  const hint = document.getElementById("friend-status-msg");
+  if (!receiver) return;
+
+  const res = await fetch("/api", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "friend_request", sender: currentUser, receiver }),
+  });
+  const data = await res.json();
+  hint.textContent = res.ok ? `Request sent to @${receiver}!` : data.error;
+  if (res.ok) input.value = "";
+  setTimeout(() => (hint.textContent = ""), 3000);
+};
+
+window.respondFriend = async (id, accept) => {
+  await fetch("/api", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "friend_respond", id, accept }),
+  });
+  refreshSidebar();
+};
+
+function openDM(username) {
+  activeChat = { type: "dm", target: username };
+  document.getElementById("chat-with-title").textContent = `@${username}`;
+  document.getElementById("call-controls").classList.remove("hidden");
+  document.getElementById("btn-view-profile").classList.remove("hidden");
+  document.getElementById("message-form").classList.remove("hidden");
+  refreshSidebar();
+  loadMessages();
+}
+
+function openRoom(room) {
+  activeChat = { type: "room", room };
+  const prefix = room.type === "server" ? "SERVER:" : "GROUP:";
+  document.getElementById("chat-with-title").textContent = `${prefix} ${room.name} (${room.members})`;
+  document.getElementById("call-controls").classList.add("hidden");
+  document.getElementById("btn-view-profile").classList.add("hidden");
+  document.getElementById("message-form").classList.remove("hidden");
+  refreshSidebar();
+  loadMessages();
+}
+
+document.getElementById("btn-open-room-modal").onclick = () =>
+  document.getElementById("room-modal").classList.remove("hidden");
+document.getElementById("btn-close-room").onclick = () =>
+  document.getElementById("room-modal").classList.add("hidden");
+
+document.getElementById("btn-create-room").onclick = async () => {
+  const type = document.getElementById("room-type").value;
+  const name = document.getElementById("room-name").value.trim();
+  const membersRaw = document.getElementById("room-members").value;
+  if (!name) return;
+
+  const members = membersRaw.split(",").map((m) => m.trim().toLowerCase().replace(/^@/, "")).filter(Boolean);
+
+  await fetch("/api", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "create_room", type, name, owner: currentUser, members }),
+  });
+
+  document.getElementById("room-name").value = "";
+  document.getElementById("room-members").value = "";
+  document.getElementById("room-modal").classList.add("hidden");
+  refreshSidebar();
+};
+// --- PROFILE VIEWER & CUSTOMIZER ---
+async function openProfileModal(username) {
+  const res = await fetch(`/api?action=profile&username=${username}`);
+  const data = await res.json();
+  const u = data.user || { username };
+
+  document.getElementById("profile-view-display").textContent = u.display_name || u.username;
+  document.getElementById("profile-view-user").textContent = `@${u.username}`;
+  document.getElementById("profile-view-bio").textContent = u.bio || "No bio set yet.";
+  document.getElementById("profile-avatar-preview").src = u.avatar_url || DEFAULT_AVATAR;
+
+  const bannerEl = document.getElementById("profile-banner-preview");
+  bannerEl.style.backgroundImage = u.banner_url ? `url('${u.banner_url}')` : "";
+
+  const editBox = document.getElementById("profile-edit-fields");
+  if (username === currentUser) {
+    editBox.classList.remove("hidden");
+    document.getElementById("edit-display-name").value = u.display_name || "";
+    document.getElementById("edit-avatar-url").value = u.avatar_url || "";
+    document.getElementById("edit-banner-url").value = u.banner_url || "";
+    document.getElementById("edit-bio").value = u.bio || "";
+  } else {
+    editBox.classList.add("hidden");
+  }
+  document.getElementById("profile-modal").classList.remove("hidden");
+}
+
+document.getElementById("btn-open-profile").onclick = () => openProfileModal(currentUser);
+document.getElementById("btn-view-profile").onclick = () => {
+  if (activeChat?.type === "dm") openProfileModal(activeChat.target);
+};
+document.getElementById("btn-close-profile").onclick = () =>
+  document.getElementById("profile-modal").classList.add("hidden");
+
+document.getElementById("btn-save-profile").onclick = async () => {
+  await fetch("/api", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action: "update_profile",
+      username: currentUser,
+      display_name: document.getElementById("edit-display-name").value.trim(),
+      avatar_url: document.getElementById("edit-avatar-url").value.trim(),
+      banner_url: document.getElementById("edit-banner-url").value.trim(),
+      bio: document.getElementById("edit-bio").value.trim(),
+    }),
+  });
+  await loadMyProfile();
+  openProfileModal(currentUser);
+};
+
+// --- MESSAGES & @MENTIONS ---
+function formatMessageHTML(text) {
+  const escaped = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return escaped.replace(/(@[a-z0-9_]+)/gi, '<span class="mention-tag">$1</span>');
+}
+
+async function loadMessages() {
+  if (!activeChat) return;
+  const query = activeChat.type === "room"
+    ? `action=messages&roomId=${activeChat.room.id}`
+    : `action=messages&u1=${currentUser}&u2=${activeChat.target}`;
+
+  const res = await fetch(`/api?${query}`);
+  const data = await res.json();
+  const feed = document.getElementById("message-feed");
+  feed.innerHTML = "";
+
+  (data.messages || []).forEach((m) => {
+    const div = document.createElement("div");
+    const isMe = m.sender === currentUser;
+    const mentionsMe = m.content.toLowerCase().includes(`@${currentUser}`);
+    div.className = `msg ${isMe ? "sent" : "received"} ${mentionsMe && !isMe ? "mentioned-me" : ""}`;
+    div.innerHTML = `<div class="msg-sender" onclick="openProfileModal('${m.sender}')">@${m.sender}</div>
+      <div>${formatMessageHTML(m.content)}</div>`;
+    feed.appendChild(div);
+  });
+  feed.scrollTop = feed.scrollHeight;
+}
+
+const msgInput = document.getElementById("message-input");
+const mentionPopup = document.getElementById("mention-popup");
+
+msgInput.addEventListener("input", () => {
+  const val = msgInput.value;
+  const match = val.match(/@([a-z0-9_]*)$/i);
+  if (!match) return mentionPopup.classList.add("hidden");
+
+  const query = match[1].toLowerCase();
+  const pool = activeChat?.type === "room"
+    ? activeChat.room.members.split(",").map((s) => s.trim())
+    : [...friendsCache, currentUser];
+
+  const matches = Array.from(new Set(pool)).filter((u) => u.startsWith(query));
+  if (matches.length === 0) return mentionPopup.classList.add("hidden");
+
+  mentionPopup.innerHTML = "";
+  matches.forEach((u) => {
+    const item = document.createElement("div");
+    item.className = "mention-item";
+    item.textContent = `@${u}`;
+    item.onclick = () => {
+      msgInput.value = val.replace(/@([a-z0-9_]*)$/i, `@${u} `);
+      mentionPopup.classList.add("hidden");
+      msgInput.focus();
+    };
+    mentionPopup.appendChild(item);
+  });
+  mentionPopup.classList.remove("hidden");
+});
+
+document.getElementById("message-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const content = msgInput.value.trim();
+  if (!content || !activeChat) return;
+
+  msgInput.value = "";
+  mentionPopup.classList.add("hidden");
+
+  await fetch("/api", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action: "send",
+      sender: currentUser,
+      receiver: activeChat.type === "dm" ? activeChat.target : "",
+      roomId: activeChat.type === "room" ? activeChat.room.id : null,
+      content,
+    }),
+  });
+  loadMessages();
+};
+
+// --- PEERJS VOICE, VIDEO & SCREEN SHARE ---
 function initPeer() {
   peer = new Peer(PEER_PREFIX + currentUser);
-
   peer.on("call", (call) => {
     incomingCallObj = call;
     const callerName = call.peer.replace(PEER_PREFIX, "");
-    document.getElementById("incoming-caller-text").textContent = `Incoming call from ${callerName}...`;
+    document.getElementById("incoming-caller-text").textContent = `Incoming call from @${callerName}...`;
     document.getElementById("incoming-call-banner").classList.remove("hidden");
   });
 }
 
 async function startCall(withVideo) {
-  if (!selectedUser) return;
-  try {
-    localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: withVideo });
-    showCallStage(localStream, selectedUser);
-
-    const call = peer.call(PEER_PREFIX + selectedUser, localStream, {
-      metadata: { video: withVideo },
-    });
-    bindCallEvents(call);
-  } catch (err) {
-    alert("Could not access microphone/camera: " + err.message);
-  }
+  if (activeChat?.type !== "dm") return;
+  localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: withVideo });
+  showCallStage(localStream, activeChat.target);
+  const call = peer.call(PEER_PREFIX + activeChat.target, localStream, { metadata: { video: withVideo } });
+  bindCallEvents(call);
 }
 
 document.getElementById("btn-audio-call").onclick = () => startCall(false);
@@ -91,11 +361,9 @@ document.getElementById("btn-video-call").onclick = () => startCall(true);
 document.getElementById("btn-accept-call").onclick = async () => {
   document.getElementById("incoming-call-banner").classList.add("hidden");
   if (!incomingCallObj) return;
-
   const wantsVideo = incomingCallObj.metadata?.video ?? true;
   localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: wantsVideo });
   const callerName = incomingCallObj.peer.replace(PEER_PREFIX, "");
-
   showCallStage(localStream, callerName);
   incomingCallObj.answer(localStream);
   bindCallEvents(incomingCallObj);
@@ -110,9 +378,7 @@ document.getElementById("btn-reject-call").onclick = () => {
 
 function bindCallEvents(call) {
   currentCall = call;
-  call.on("stream", (remoteStream) => {
-    document.getElementById("remote-video").srcObject = remoteStream;
-  });
+  call.on("stream", (remoteStream) => (document.getElementById("remote-video").srcObject = remoteStream));
   call.on("close", endCallCleanup);
   call.on("error", endCallCleanup);
 }
@@ -120,7 +386,7 @@ function bindCallEvents(call) {
 function showCallStage(stream, remoteName) {
   document.getElementById("call-stage").classList.remove("hidden");
   document.getElementById("local-video").srcObject = stream;
-  document.getElementById("remote-label").textContent = remoteName;
+  document.getElementById("remote-label").textContent = `@${remoteName}`;
 }
 
 function endCallCleanup() {
@@ -135,112 +401,33 @@ function endCallCleanup() {
 
 document.getElementById("btn-end-call").onclick = endCallCleanup;
 
-// --- IN-CALL CONTROLS & SCREEN SHARING ---
 document.getElementById("btn-toggle-mic").onclick = (e) => {
-  if (!localStream) return;
-  const audioTrack = localStream.getAudioTracks()[0];
-  if (audioTrack) {
-    audioTrack.enabled = !audioTrack.enabled;
-    e.target.textContent = audioTrack.enabled ? "Mute Mic" : "Unmute Mic";
-    e.target.classList.toggle("active", !audioTrack.enabled);
-  }
+  const track = localStream?.getAudioTracks()[0];
+  if (!track) return;
+  track.enabled = !track.enabled;
+  e.target.textContent = track.enabled ? "Mute Mic" : "Unmute Mic";
+  e.target.classList.toggle("active", !track.enabled);
 };
 
 document.getElementById("btn-toggle-cam").onclick = (e) => {
-  if (!localStream) return;
-  const videoTrack = localStream.getVideoTracks()[0];
-  if (videoTrack) {
-    videoTrack.enabled = !videoTrack.enabled;
-    e.target.textContent = videoTrack.enabled ? "Toggle Cam" : "Cam Off";
-    e.target.classList.toggle("active", !videoTrack.enabled);
-  }
+  const track = localStream?.getVideoTracks()[0];
+  if (!track) return;
+  track.enabled = !track.enabled;
+  e.target.textContent = track.enabled ? "Toggle Cam" : "Cam Off";
+  e.target.classList.toggle("active", !track.enabled);
 };
 
 document.getElementById("btn-share-screen").onclick = async () => {
   if (!currentCall) return;
-  try {
-    const screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
-    const screenTrack = screenStream.getVideoTracks()[0];
+  const screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+  const screenTrack = screenStream.getVideoTracks()[0];
+  const sender = currentCall.peerConnection.getSenders().find((s) => s.track?.kind === "video");
+  if (sender) sender.replaceTrack(screenTrack);
+  document.getElementById("local-video").srcObject = screenStream;
 
-    // Replace video track being sent over WebRTC
-    const sender = currentCall.peerConnection
-      .getSenders()
-      .find((s) => s.track && s.track.kind === "video");
-
-    if (sender) {
-      sender.replaceTrack(screenTrack);
-    }
-    document.getElementById("local-video").srcObject = screenStream;
-
-    // Revert back to camera when user clicks "Stop sharing" in browser bar
-    screenTrack.onended = () => {
-      const camTrack = localStream?.getVideoTracks()[0];
-      if (sender && camTrack) sender.replaceTrack(camTrack);
-      document.getElementById("local-video").srcObject = localStream;
-    };
-  } catch (err) {
-    console.error("Screen share cancelled:", err);
-  }
-};
-
-// --- MESSAGING & USERS ---
-async function loadUsers() {
-  const res = await fetch("/api?action=users");
-  const data = await res.json();
-  const list = document.getElementById("user-list");
-  list.innerHTML = "";
-
-  (data.users || []).forEach((u) => {
-    if (u.username === currentUser) return;
-    const li = document.createElement("li");
-    li.textContent = u.username;
-    if (u.username === selectedUser) li.classList.add("active");
-    li.onclick = () => selectUser(u.username);
-    list.appendChild(li);
-  });
-}
-
-function selectUser(username) {
-  selectedUser = username;
-  document.getElementById("chat-with-title").textContent = `Chatting with ${username}`;
-  document.getElementById("call-controls").classList.remove("hidden");
-  document.getElementById("message-form").classList.remove("hidden");
-  loadUsers();
-  loadMessages();
-}
-
-async function loadMessages() {
-  if (!selectedUser) return;
-  const res = await fetch(`/api?action=messages&u1=${currentUser}&u2=${selectedUser}`);
-  const data = await res.json();
-  const feed = document.getElementById("message-feed");
-  feed.innerHTML = "";
-
-  (data.messages || []).forEach((m) => {
-    const div = document.createElement("div");
-    div.className = `msg ${m.sender === currentUser ? "sent" : "received"}`;
-    div.textContent = m.content;
-    feed.appendChild(div);
-  });
-  feed.scrollTop = feed.scrollHeight;
-}
-
-document.getElementById("message-form").onsubmit = async (e) => {
-  e.preventDefault();
-  const input = document.getElementById("message-input");
-  const content = input.value.trim();
-  if (!content || !selectedUser) return;
-
-  input.value = "";
-  await fetch("/api", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      action: "send",
-      sender: currentUser,
-      receiver: selectedUser,
-      content,
-    }),
-  });
-  loadMessages();
+  screenTrack.onended = () => {
+    const camTrack = localStream?.getVideoTracks()[0];
+    if (sender && camTrack) sender.replaceTrack(camTrack);
+    document.getElementById("local-video").srcObject = localStream;
+  };
 };
