@@ -36,15 +36,6 @@ let incomingCallObj = null;
 const PEER_PREFIX = "daedelos-v1-";
 const DEFAULT_AVATAR = "data:image/svg+xml;utf8,<svg xmlns='http://w3.org' width='100' height='100'><rect width='100' height='100' fill='%23e11d48'/></svg>";
 
-const BUILTIN_GIFS = [
-  ["https://", "https://giphy.com", "l0MYt5jPR6QX5pnqM/giphy.gif"].join(""),
-  ["https://", "https://giphy.com", "26u4cqiYI30juCOGY/giphy.gif"].join(""),
-  ["https://", "https://giphy.com", "3o7abKhOpu0NwenH3O/giphy.gif"].join(""),
-  ["https://", "https://giphy.com", "xT9IgG50Fb7Mi0prBC/giphy.gif"].join(""),
-  ["https://", "https://giphy.com", "111ebonMs90YLu/giphy.gif"].join(""),
-  ["https://", "https://giphy.com", "3o7TKSjRrfIPjeiVyM/giphy.gif"].join("")
-];
-
 function compressImageFile(file, maxWidth, maxHeight) {
   return new Promise((resolve) => {
     const reader = new FileReader();
@@ -128,10 +119,8 @@ document.getElementById("btn-home-dms").onclick = () => {
   document.getElementById("sidebar-title").textContent = "DAEDELOS";
   document.getElementById("home-sidebar-view").classList.remove("hidden");
   document.getElementById("server-sidebar-view").classList.add("hidden");
-  document.getElementById("btn-server-bots").classList.add("hidden");
-  document.getElementById("btn-server-emojis")?.classList.add("hidden");
+  document.getElementById("btn-server-settings").classList.add("hidden");
   document.getElementById("btn-server-invite").classList.add("hidden");
-  document.getElementById("btn-new-channel").classList.add("hidden");
   document.getElementById("btn-toggle-members").classList.add("hidden");
   document.getElementById("members-drawer").classList.add("hidden");
   refreshSidebar();
@@ -230,9 +219,7 @@ async function openServer(room) {
   document.getElementById("btn-toggle-members").classList.remove("hidden");
   document.getElementById("members-drawer").classList.remove("hidden");
 
-  document.getElementById("btn-new-channel").classList.toggle("hidden", !isOwner);
-  document.getElementById("btn-server-bots").classList.toggle("hidden", !isOwner);
-  document.getElementById("btn-server-emojis")?.classList.toggle("hidden", !isOwner);
+  document.getElementById("btn-server-settings").classList.toggle("hidden", !isOwner);
   document.getElementById("btn-add-text-room").classList.toggle("hidden", !isOwner);
   document.getElementById("btn-add-voice-room").classList.toggle("hidden", !isOwner);
 
@@ -324,7 +311,72 @@ async function loadServerMembers(roomId) {
     list.appendChild(li);
   });
 }
-// --- CUSTOM SERVER EMOJIS, MEDIA UPLOAD & GIF PICKER ---
+// --- SERVER SETTINGS HUB (GENERAL, ROOMS, EMOJIS, BOTS) ---
+document.getElementById("btn-server-settings")?.addEventListener("click", async () => {
+  if (!activeServer || activeServer.owner !== currentUser) return;
+  document.getElementById("settings-server-name").value = activeServer.name;
+  await loadServerChannels(activeServer.id);
+  await loadServerEmojis(activeServer.id);
+  await loadServerBots(activeServer.id);
+  document.getElementById("server-settings-modal").classList.remove("hidden");
+  refreshIcons();
+});
+
+document.getElementById("btn-close-server-settings")?.addEventListener("click", () => {
+  document.getElementById("server-settings-modal").classList.add("hidden");
+});
+
+// Tab switching inside Server Settings
+document.querySelectorAll(".settings-tab").forEach((tab) => {
+  tab.onclick = () => {
+    document.querySelectorAll(".settings-tab").forEach((t) => t.classList.remove("active"));
+    document.querySelectorAll(".settings-pane").forEach((p) => p.classList.add("hidden"));
+    tab.classList.add("active");
+    document.getElementById(tab.dataset.target).classList.remove("hidden");
+  };
+});
+
+document.getElementById("btn-save-server-name")?.addEventListener("click", async () => {
+  if (!activeServer) return;
+  const newName = document.getElementById("settings-server-name").value.trim();
+  if (!newName) return;
+  await fetch("/api", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action: "server_command",
+      sender: currentUser,
+      roomId: activeServer.id,
+      command: `/rename ${newName}`,
+    }),
+  });
+  await refreshSidebar();
+});
+
+window.renameServerChannel = async (channelId) => {
+  if (!activeServer) return;
+  const name = document.getElementById(`rename-ch-${channelId}`).value.trim();
+  if (!name) return;
+  await fetch("/api", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "rename_channel", roomId: activeServer.id, username: currentUser, channelId, name }),
+  });
+  await loadServerChannels(activeServer.id);
+};
+
+window.deleteServerChannel = async (channelId) => {
+  if (!activeServer) return;
+  await fetch("/api", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "delete_channel", roomId: activeServer.id, username: currentUser, channelId }),
+  });
+  if (activeChat?.channel?.id === channelId) activeChat = null;
+  await loadServerChannels(activeServer.id);
+};
+
+// --- CUSTOM SERVER EMOJIS & MEDIA ATTACHMENTS ---
 async function loadServerEmojis(roomId) {
   const res = await fetch(`/api?action=emojis&roomId=${roomId}`);
   const data = await res.json();
@@ -364,16 +416,7 @@ function renderEmojiGrids() {
   });
 }
 
-document.getElementById("btn-server-emojis")?.addEventListener("click", async () => {
-  if (!activeServer) return;
-  await loadServerEmojis(activeServer.id);
-  document.getElementById("emoji-modal").classList.remove("hidden");
-  refreshIcons();
-});
-document.getElementById("btn-close-emoji-modal").onclick = () =>
-  document.getElementById("emoji-modal").classList.add("hidden");
-
-document.getElementById("upload-emoji-file").onchange = async (e) => {
+document.getElementById("upload-emoji-file")?.addEventListener("change", async (e) => {
   const file = e.target.files[0];
   const rawName = document.getElementById("new-emoji-name").value.trim().toLowerCase().replace(/[^a-z0-9_]/g, "");
   const status = document.getElementById("emoji-upload-status");
@@ -391,57 +434,14 @@ document.getElementById("upload-emoji-file").onchange = async (e) => {
   await loadServerEmojis(activeServer.id);
   lastMessageSignature = "";
   if (activeChat) loadMessages(true);
-};
+});
 
-// GIF & Emoji Picker Toggles
+// Server Emoji Picker Toggle (GIFs removed)
 const pickerPopup = document.getElementById("picker-popup");
 document.getElementById("btn-toggle-picker").onclick = () => {
   pickerPopup.classList.toggle("hidden");
   renderEmojiGrids();
-  renderGifGrid(BUILTIN_GIFS);
 };
-
-document.getElementById("tab-server-emojis").onclick = (e) => {
-  e.target.classList.add("active");
-  document.getElementById("tab-gifs").classList.remove("active");
-  document.getElementById("picker-emoji-view").classList.remove("hidden");
-  document.getElementById("picker-gif-view").classList.add("hidden");
-};
-
-document.getElementById("tab-gifs").onclick = (e) => {
-  e.target.classList.add("active");
-  document.getElementById("tab-server-emojis").classList.remove("active");
-  document.getElementById("picker-gif-view").classList.remove("hidden");
-  document.getElementById("picker-emoji-view").classList.add("hidden");
-  renderGifGrid(BUILTIN_GIFS);
-};
-
-function renderGifGrid(urls) {
-  const grid = document.getElementById("gif-results-grid");
-  grid.innerHTML = "";
-  urls.forEach((url) => {
-    const img = document.createElement("img");
-    img.className = "gif-tile";
-    img.src = url;
-    img.onclick = async () => {
-      pickerPopup.classList.add("hidden");
-      await sendChatPayload("", url);
-    };
-    grid.appendChild(img);
-  });
-}
-
-document.getElementById("gif-search-input").addEventListener("keydown", async (e) => {
-  if (e.key === "Enter") {
-    e.preventDefault();
-    const val = e.target.value.trim();
-    if (val.startsWith("http")) {
-      pickerPopup.classList.add("hidden");
-      e.target.value = "";
-      await sendChatPayload("", val);
-    }
-  }
-});
 
 // Chat Media File Attachment
 document.getElementById("chat-media-input").onchange = async (e) => {
@@ -498,16 +498,7 @@ window.removeBot = async (botId) => {
   }
 };
 
-document.getElementById("btn-server-bots").onclick = async () => {
-  if (!activeServer) return;
-  await loadServerBots(activeServer.id);
-  document.getElementById("bot-modal").classList.remove("hidden");
-  refreshIcons();
-};
-document.getElementById("btn-close-bot-modal").onclick = () =>
-  document.getElementById("bot-modal").classList.add("hidden");
-
-document.getElementById("upload-bot-zip").onchange = async (e) => {
+document.getElementById("upload-bot-zip")?.addEventListener("change", async (e) => {
   const file = e.target.files[0];
   const status = document.getElementById("bot-upload-status");
   if (!file || !activeServer) return;
@@ -556,28 +547,34 @@ document.getElementById("upload-bot-zip").onchange = async (e) => {
   } catch (err) {
     status.textContent = "Invalid zip package: " + err.message;
   }
-};
+});
 
-document.getElementById("btn-download-example-bot").onclick = async () => {
+document.getElementById("btn-download-example-bot")?.addEventListener("click", async () => {
   const zip = new window.JSZip();
-  zip.file("manifest.json", JSON.stringify({ username: "crimson_guard", display_name: "Crimson Guard", tag: "MOD BOT" }, null, 2));
+  zip.file(
+    "manifest.json",
+    JSON.stringify(
+      {
+        username: "crimson_guard",
+        display_name: "Crimson Guard",
+        tag: "MOD BOT",
+        commands: [
+          { command: "!roll", description: "Roll a random number from 1 to 100" },
+          { command: "!coin", description: "Flip a coin (Heads or Tails)" },
+          { command: "!serverinfo", description: "Display server owner and member count" }
+        ]
+      },
+      null,
+      2
+    )
+  );
   zip.file("bot.js", `module.exports = {
   onMemberJoin(api) {
-    api.embed({ title: "Welcome to " + api.server.name + "!", description: "Glad to have @" + api.user + " here. Type !bothelp for commands." });
+    api.embed({ title: "Welcome to " + api.server.name + "!", description: "Glad to have @" + api.user + " here. Type /commands to see all commands!" });
   },
   onMessage(api) {
     const msg = api.content.toLowerCase();
-    if (msg === "!bothelp") {
-      api.embed({
-        title: "Crimson Guard Commands",
-        description: "Available commands:",
-        fields: [
-          { name: "!roll", value: "Roll 1-100" },
-          { name: "!coin", value: "Flip a coin" },
-          { name: "!serverinfo", value: "Server stats" }
-        ]
-      });
-    } else if (msg === "!roll") {
+    if (msg === "!roll") {
       api.send("@" + api.sender + " rolled **" + (Math.floor(Math.random() * 100) + 1) + "**!");
     } else if (msg === "!coin") {
       api.send("@" + api.sender + " flipped **" + (Math.random() > 0.5 ? "HEADS" : "TAILS") + "**!");
@@ -592,7 +589,7 @@ document.getElementById("btn-download-example-bot").onclick = async () => {
   a.href = URL.createObjectURL(blob);
   a.download = "daedelos-example-bot.zip";
   a.click();
-};
+});
 
 async function runServerBots(eventName, payload) {
   if (!activeServer) return;
@@ -650,7 +647,6 @@ async function runServerBots(eventName, payload) {
     }
   }
 }
-// --- MODALS (ROOMS, CHANNELS, INVITES, FRIENDS) ---
 const openRoomModal = () => document.getElementById("room-modal").classList.remove("hidden");
 document.getElementById("btn-open-room-modal").onclick = openRoomModal;
 document.getElementById("btn-open-room-modal-top").onclick = openRoomModal;
@@ -680,7 +676,6 @@ window.openChannelModal = (kind = "text") => {
   document.getElementById("channel-kind").value = kind;
   document.getElementById("channel-modal").classList.remove("hidden");
 };
-document.getElementById("btn-new-channel").onclick = () => openChannelModal("text");
 document.getElementById("btn-close-channel").onclick = () => document.getElementById("channel-modal").classList.add("hidden");
 
 document.getElementById("btn-create-channel").onclick = async () => {
@@ -776,7 +771,6 @@ function openGroup(room) {
   loadMessages(true);
 }
 
-// --- PROFILE VIEWER & FILE UPLOAD CUSTOMIZER ---
 async function openProfileModal(username) {
   const res = await fetch(`/api?action=profile&username=${username}`);
   const data = await res.json();
@@ -845,7 +839,6 @@ document.getElementById("btn-save-profile").onclick = async () => {
   if (activeChat) loadMessages(true);
   openProfileModal(currentUser);
 };
-// --- MESSAGES, MEDIA, CUSTOM EMOJIS, EMBEDS & @MENTIONS ---
 function formatMessageHTML(text) {
   let html = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   html = html.replace(/(@[a-z0-9_]+)/gi, '<span class="mention-tag" onclick="openProfileModal(\'$1\'.slice(1))">$1</span>');
@@ -886,11 +879,12 @@ function formatTimestamp(ts) {
   return isNaN(d) ? ts : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-function showSystemNotice(text) {
+function showSystemNotice(text, isHTML = false) {
   const feed = document.getElementById("message-feed");
   const div = document.createElement("div");
   div.className = "system-notice";
-  div.textContent = text;
+  if (isHTML) div.innerHTML = text;
+  else div.textContent = text;
   feed.appendChild(div);
   feed.scrollTop = feed.scrollHeight;
 }
@@ -969,6 +963,32 @@ msgInput.addEventListener("input", () => {
   mentionPopup.classList.remove("hidden");
 });
 
+// Build the full /commands list grouped by Server Owner & each Bot @username
+function showAllCommandsNotice() {
+  let html = `<strong>SERVER COMMANDS</strong><br/>`;
+  html += `<code>/commands</code> — Show all server & bot commands<br/>`;
+  if (activeServer && activeServer.owner === currentUser) {
+    html += `<code>/invite @user</code> — Invite a user to the server<br/>`;
+    html += `<code>/kick @user</code> — Remove a member from the server<br/>`;
+    html += `<code>/rename Name</code> — Rename the server<br/>`;
+    html += `<code>/clear</code> — Clear messages in this room<br/>`;
+  }
+
+  if (activeServer && serverBotsCache.length > 0) {
+    serverBotsCache.forEach((bot) => {
+      html += `<br/><strong>@${bot.username}</strong> <span class="bot-badge">${bot.tag}</span><br/>`;
+      // Extract commands from bot.js (!cmd) or manifest
+      const codeMatches = Array.from(new Set((bot.code.match(/![a-z0-9_]+/gi) || [])));
+      if (codeMatches.length > 0) {
+        html += codeMatches.map((c) => `<code>${c}</code>`).join(" • ") + `<br/>`;
+      } else {
+        html += `<span class="muted">No slash/bang commands declared</span><br/>`;
+      }
+    });
+  }
+  showSystemNotice(html, true);
+}
+
 async function sendChatPayload(content, mediaUrl) {
   if (!activeChat) return;
   await fetch("/api", {
@@ -998,6 +1018,11 @@ document.getElementById("message-form").onsubmit = async (e) => {
   pendingChatMedia = "";
   document.getElementById("media-preview-bar").classList.add("hidden");
   mentionPopup.classList.add("hidden");
+
+  if (content.toLowerCase() === "/commands" || content.toLowerCase() === "/help") {
+    showAllCommandsNotice();
+    return;
+  }
 
   if (content.startsWith("/") && activeChat.room) {
     const res = await fetch("/api", {
