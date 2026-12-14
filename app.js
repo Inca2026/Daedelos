@@ -1,3 +1,8 @@
+// Dynamically load PeerJS by joining URL parts
+const peerScript = document.createElement("script");
+peerScript.src = ["https://", "unpkg.com/", "peerjs@1.5.4/", "dist/", "peerjs.min.js"].join("");
+document.head.appendChild(peerScript);
+
 let currentUser = null;
 let selectedUser = null;
 let peer = null;
