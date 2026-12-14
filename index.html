@@ -43,6 +43,12 @@
       <div class="sidebar-header">
         <span id="sidebar-title" class="brand-logo">DAEDELOS</span>
         <div class="header-mini-actions">
+          <button id="btn-server-emojis" class="icon-btn hidden" title="Custom Server Emojis">
+            <i data-lucide="smile-plus"></i>
+          </button>
+          <button id="btn-server-bots" class="icon-btn hidden" title="Manage Server Bots (.zip)">
+            <i data-lucide="bot"></i>
+          </button>
           <button id="btn-server-invite" class="icon-btn hidden" title="Invite to Server">
             <i data-lucide="user-plus"></i>
           </button>
@@ -89,14 +95,14 @@
           <div class="sidebar-section">
             <div class="section-row">
               <label>TEXT ROOMS</label>
-              <button class="tiny-plus" onclick="openChannelModal('text')" title="Add Text Room">+</button>
+              <button id="btn-add-text-room" class="tiny-plus owner-only hidden" onclick="openChannelModal('text')" title="Add Text Room">+</button>
             </div>
             <ul id="server-text-channels"></ul>
           </div>
           <div class="sidebar-section">
             <div class="section-row">
               <label>VOICE & VIDEO ROOMS</label>
-              <button class="tiny-plus" onclick="openChannelModal('voice')" title="Add Call Room">+</button>
+              <button id="btn-add-voice-room" class="tiny-plus owner-only hidden" onclick="openChannelModal('voice')" title="Add Call Room">+</button>
             </div>
             <ul id="server-voice-channels"></ul>
           </div>
@@ -129,7 +135,7 @@
     <main class="main-panel">
       <header class="chat-header">
         <div class="header-left">
-          <i id="header-channel-icon" data-lucide="hash" class="muted-icon"></i>
+          <span id="header-icon-wrap"><i data-lucide="hash" class="muted-icon"></i></span>
           <span id="chat-with-title">Select a friend, group, or server</span>
         </div>
         <div class="header-right">
@@ -159,7 +165,7 @@
           </div>
           <div class="video-box">
             <video id="local-video" autoplay muted playsinline></video>
-            <span class="video-label">You</span>
+            <span id="local-label" class="video-label">You</span>
           </div>
         </div>
         <div class="call-toolbar">
@@ -190,14 +196,39 @@
           <p>Select a friend or server on the left to start chatting or calling.</p>
         </div>
       </div>
-
       <!-- @MENTION POPUP -->
       <div id="mention-popup" class="mention-popup hidden"></div>
 
+      <!-- EMOJI & GIF PICKER DRAWER -->
+      <div id="picker-popup" class="picker-popup hidden animate-pop">
+        <div class="picker-tabs">
+          <button type="button" id="tab-server-emojis" class="picker-tab active">Server Emojis</button>
+          <button type="button" id="tab-gifs" class="picker-tab">GIFs</button>
+        </div>
+        <div id="picker-emoji-view" class="picker-body">
+          <div id="server-emoji-grid" class="emoji-grid"></div>
+        </div>
+        <div id="picker-gif-view" class="picker-body hidden">
+          <input type="text" id="gif-search-input" placeholder="Search Tenor GIFs..." />
+          <div id="gif-results-grid" class="gif-grid"></div>
+        </div>
+      </div>
+
       <!-- MESSAGE INPUT -->
       <form id="message-form" class="message-form hidden">
+        <div id="media-preview-bar" class="media-preview-bar hidden">
+          <span id="media-preview-name"></span>
+          <button type="button" id="btn-clear-media" class="btn-danger btn-xs">✕</button>
+        </div>
         <div class="input-wrapper">
-          <input type="text" id="message-input" placeholder="Message... (@mention or /help for owner commands)" autocomplete="off" required />
+          <label class="icon-btn upload-media-btn" title="Upload Image / Video / Audio">
+            <i data-lucide="paperclip"></i>
+            <input type="file" id="chat-media-input" accept="image/*,video/*,audio/*" hidden />
+          </label>
+          <input type="text" id="message-input" placeholder="Message... (@mention, :emoji:, or /help)" autocomplete="off" />
+          <button type="button" id="btn-toggle-picker" class="icon-btn" title="Server Emojis & GIFs">
+            <i data-lucide="smile"></i>
+          </button>
           <button type="submit" class="send-btn" title="Send Message">
             <i data-lucide="send-horizontal"></i>
           </button>
@@ -205,16 +236,15 @@
       </form>
     </main>
 
-    <!-- RIGHT SERVER MEMBERS SIDEBAR -->
+    <!-- RIGHT SERVER MEMBERS & BOTS SIDEBAR -->
     <aside id="members-drawer" class="members-drawer hidden">
       <div class="members-header">
-        <span>MEMBERS</span>
+        <span>MEMBERS & BOTS</span>
         <button id="btn-drawer-invite" class="btn-small">+ Invite</button>
       </div>
       <ul id="server-member-list" class="member-list"></ul>
     </aside>
   </div>
-
   <!-- PROFILE MODAL -->
   <div id="profile-modal" class="modal-backdrop hidden">
     <div class="modal-card profile-card animate-pop">
@@ -253,7 +283,7 @@
     <div class="modal-card animate-pop">
       <h3>Create Server or Group Chat</h3>
       <select id="room-type">
-        <option value="server">Custom Server (with Text & Call Rooms)</option>
+        <option value="server">Custom Server (with Text, Call Rooms, Emojis & Bots)</option>
         <option value="group">Group Chat</option>
       </select>
       <input type="text" id="room-name" placeholder="Server or Group Name" />
@@ -270,8 +300,8 @@
     <div class="modal-card animate-pop">
       <h3>Create Server Room</h3>
       <select id="channel-kind">
-        <option value="text"># Text Room (Messages)</option>
-        <option value="voice">🔊 Call Room (Voice / Video / Screen Share)</option>
+        <option value="text">Text Room (Messages)</option>
+        <option value="voice">Call Room (Voice / Video / Screen Share)</option>
       </select>
       <input type="text" id="channel-name" placeholder="Room name (e.g. clips, gaming-vc)" />
       <div class="auth-buttons">
@@ -291,6 +321,42 @@
         <button id="btn-submit-invite" class="btn-primary">Send Invite</button>
         <button id="btn-close-invite" class="btn-secondary">Close</button>
       </div>
+    </div>
+  </div>
+
+  <!-- SERVER CUSTOM EMOJI MANAGER MODAL -->
+  <div id="emoji-modal" class="modal-backdrop hidden">
+    <div class="modal-card animate-pop">
+      <h3>Server Custom Emojis</h3>
+      <p class="muted">Create custom emojis that members can type as <code>:name:</code> or pick from chat.</p>
+      <input type="text" id="new-emoji-name" placeholder="Emoji shortcode (e.g. fire, gg, skull)" />
+      <label class="upload-btn">
+        <i data-lucide="image-plus"></i> Upload Emoji Image
+        <input type="file" id="upload-emoji-file" accept="image/*" hidden />
+      </label>
+      <p id="emoji-upload-status" class="status-hint"></p>
+      <div id="manage-emoji-grid" class="emoji-grid"></div>
+      <button id="btn-close-emoji-modal" class="btn-secondary">Close</button>
+    </div>
+  </div>
+
+  <!-- SERVER BOT MANAGER MODAL -->
+  <div id="bot-modal" class="modal-backdrop hidden">
+    <div class="modal-card animate-pop">
+      <div class="section-row">
+        <h3>Server Bots (.zip)</h3>
+        <button id="btn-download-example-bot" class="btn-small">
+          <i data-lucide="download"></i> Example Bot .zip
+        </button>
+      </div>
+      <p class="muted">Upload a <b>.zip</b> containing <code>manifest.json</code> and <code>bot.js</code>.</p>
+      <label class="upload-btn">
+        <i data-lucide="file-archive"></i> Upload Bot .zip Package
+        <input type="file" id="upload-bot-zip" accept=".zip" hidden />
+      </label>
+      <p id="bot-upload-status" class="status-hint"></p>
+      <ul id="installed-bot-list" class="member-list"></ul>
+      <button id="btn-close-bot-modal" class="btn-secondary">Close</button>
     </div>
   </div>
 
