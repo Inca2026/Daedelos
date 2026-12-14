@@ -166,6 +166,13 @@ export async function onRequestPost(context) {
     return Response.json({ ok: true });
   }
 
+  if (body.action === "rename_server") {
+    const room = await env.DB.prepare("SELECT owner FROM rooms WHERE id = ?").bind(body.roomId).first();
+    if (!room || room.owner !== body.username) return Response.json({ error: "Owner only" }, { status: 403 });
+    await env.DB.prepare("UPDATE rooms SET name = ? WHERE id = ?").bind(body.name, body.roomId).run();
+    return Response.json({ ok: true });
+  }
+
   if (body.action === "create_channel") {
     const room = await env.DB.prepare("SELECT owner FROM rooms WHERE id = ?").bind(body.roomId).first();
     if (!room || room.owner !== body.username) return Response.json({ error: "Owner only" }, { status: 403 });
@@ -174,11 +181,30 @@ export async function onRequestPost(context) {
     return Response.json({ ok: true });
   }
 
+  if (body.action === "edit_channel") {
+    const room = await env.DB.prepare("SELECT owner FROM rooms WHERE id = ?").bind(body.roomId).first();
+    if (!room || room.owner !== body.username) return Response.json({ error: "Owner only" }, { status: 403 });
+    await env.DB.prepare("UPDATE channels SET name = ? WHERE id = ?").bind(body.name, body.channelId).run();
+    return Response.json({ ok: true });
+  }
+
+  if (body.action === "delete_channel") {
+    const room = await env.DB.prepare("SELECT owner FROM rooms WHERE id = ?").bind(body.roomId).first();
+    if (!room || room.owner !== body.username) return Response.json({ error: "Owner only" }, { status: 403 });
+    await env.DB.prepare("DELETE FROM channels WHERE id = ?").bind(body.channelId).run();
+    return Response.json({ ok: true });
+  }
+
   if (body.action === "add_emoji") {
     const room = await env.DB.prepare("SELECT owner FROM rooms WHERE id = ?").bind(body.roomId).first();
     if (!room || room.owner !== body.username) return Response.json({ error: "Owner only" }, { status: 403 });
     await env.DB.prepare("INSERT INTO emojis (room_id, name, image_url) VALUES (?, ?, ?)")
       .bind(body.roomId, body.name, body.imageUrl).run();
+    return Response.json({ ok: true });
+  }
+
+  if (body.action === "delete_emoji") {
+    await env.DB.prepare("DELETE FROM emojis WHERE id = ?").bind(body.emojiId).run();
     return Response.json({ ok: true });
   }
 
@@ -210,9 +236,21 @@ export async function onRequestPost(context) {
 
   if (body.action === "server_command") {
     const room = await env.DB.prepare("SELECT * FROM rooms WHERE id = ?").bind(body.roomId).first();
-    if (!room || room.owner !== body.sender) return Response.json({ error: "Owner only" }, { status: 403 });
+    if (!room) return Response.json({ error: "Server not found" }, { status: 404 });
     const [cmd, ...args] = body.command.trim().split(/\s+/);
     const argStr = args.join(" ");
+
+    if (cmd === "/commands" || cmd === "/help") {
+      const { results: botRows } = await env.DB.prepare("SELECT username, display_name, code FROM bots WHERE room_id = ?")
+        .bind(body.roomId).all();
+      return Response.json({
+        showCommands: true,
+        isOwner: room.owner === body.sender,
+        bots: botRows || [],
+      });
+    }
+
+    if (room.owner !== body.sender) return Response.json({ error: "Owner only command." }, { status: 403 });
 
     if (cmd === "/kick") {
       const target = (args[0] || "").toLowerCase().replace(/^@/, "");
@@ -239,8 +277,7 @@ export async function onRequestPost(context) {
       else await env.DB.prepare("DELETE FROM messages WHERE room_id = ?").bind(body.roomId).run();
       return Response.json({ notice: "Messages cleared." });
     }
-    if (cmd === "/help") return Response.json({ notice: "Commands: /invite @user | /kick @user | /rename Name | /clear" });
-    return Response.json({ error: `Unknown command: ${cmd}` }, { status: 400 });
+    return Response.json({ error: `Unknown command: ${cmd}. Type /commands` }, { status: 400 });
   }
 
   if (body.action === "send") {
