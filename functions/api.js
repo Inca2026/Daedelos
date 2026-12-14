@@ -35,13 +35,44 @@ export async function onRequestGet(context) {
     return Response.json({ rooms: myRooms });
   }
 
+  if (action === "channels") {
+    const roomId = url.searchParams.get("roomId");
+    const { results } = await env.DB.prepare(
+      "SELECT * FROM channels WHERE room_id = ? ORDER BY id ASC"
+    ).bind(roomId).all();
+    return Response.json({ channels: results || [] });
+  }
+
+  if (action === "room_members") {
+    const roomId = url.searchParams.get("roomId");
+    const room = await env.DB.prepare("SELECT owner, members FROM rooms WHERE id = ?").bind(roomId).first();
+    if (!room) return Response.json({ members: [] });
+    const usernames = room.members.split(",").map((m) => m.trim()).filter(Boolean);
+    const profiles = [];
+    for (const u of usernames) {
+      const p = await env.DB.prepare(
+        "SELECT username, display_name, avatar_url FROM users WHERE username = ?"
+      ).bind(u).first();
+      profiles.push(p || { username: u, display_name: u, avatar_url: "" });
+    }
+    return Response.json({ owner: room.owner, members: profiles });
+  }
+
   if (action === "messages") {
     const roomId = url.searchParams.get("roomId");
-    if (roomId && roomId !== "null") {
+    const channelId = url.searchParams.get("channelId");
+    if (channelId && channelId !== "null") {
       const { results } = await env.DB.prepare(
         `SELECT m.id, m.sender, m.content, m.created_at, u.display_name, u.avatar_url
          FROM messages m LEFT JOIN users u ON m.sender = u.username
-         WHERE m.room_id = ? ORDER BY m.id ASC LIMIT 100`
+         WHERE m.channel_id = ? ORDER BY m.id ASC LIMIT 100`
+      ).bind(channelId).all();
+      return Response.json({ messages: results || [] });
+    } else if (roomId && roomId !== "null") {
+      const { results } = await env.DB.prepare(
+        `SELECT m.id, m.sender, m.content, m.created_at, u.display_name, u.avatar_url
+         FROM messages m LEFT JOIN users u ON m.sender = u.username
+         WHERE m.room_id = ? AND m.channel_id IS NULL ORDER BY m.id ASC LIMIT 100`
       ).bind(roomId).all();
       return Response.json({ messages: results || [] });
     } else {
@@ -59,7 +90,6 @@ export async function onRequestGet(context) {
 
   return Response.json({ error: "Invalid GET action" }, { status: 400 });
 }
-
 export async function onRequestPost(context) {
   const { request, env } = context;
   const body = await request.json();
@@ -93,15 +123,12 @@ export async function onRequestPost(context) {
   }
 
   if (body.action === "friend_request") {
-    const target = await env.DB.prepare("SELECT username FROM users WHERE username = ?")
-      .bind(body.receiver).first();
+    const target = await env.DB.prepare("SELECT username FROM users WHERE username = ?").bind(body.receiver).first();
     if (!target) return Response.json({ error: "User not found" }, { status: 404 });
     if (body.sender === body.receiver) return Response.json({ error: "Cannot add yourself" }, { status: 400 });
-
     try {
-      await env.DB.prepare(
-        "INSERT INTO friends (sender, receiver, status) VALUES (?, ?, 'pending')"
-      ).bind(body.sender, body.receiver).run();
+      await env.DB.prepare("INSERT INTO friends (sender, receiver, status) VALUES (?, ?, 'pending')")
+        .bind(body.sender, body.receiver).run();
       return Response.json({ ok: true });
     } catch {
       return Response.json({ error: "Request already exists" }, { status: 400 });
@@ -110,8 +137,7 @@ export async function onRequestPost(context) {
 
   if (body.action === "friend_respond") {
     if (body.accept) {
-      await env.DB.prepare("UPDATE friends SET status = 'accepted' WHERE id = ?")
-        .bind(body.id).run();
+      await env.DB.prepare("UPDATE friends SET status = 'accepted' WHERE id = ?").bind(body.id).run();
     } else {
       await env.DB.prepare("DELETE FROM friends WHERE id = ?").bind(body.id).run();
     }
@@ -120,16 +146,90 @@ export async function onRequestPost(context) {
 
   if (body.action === "create_room") {
     const membersList = Array.from(new Set([body.owner, ...body.members])).join(",");
-    await env.DB.prepare(
+    const info = await env.DB.prepare(
       "INSERT INTO rooms (name, type, owner, members) VALUES (?, ?, ?, ?)"
     ).bind(body.name, body.type, body.owner, membersList).run();
+
+    if (body.type === "server" && info.meta?.last_row_id) {
+      const rid = info.meta.last_row_id;
+      await env.DB.prepare("INSERT INTO channels (room_id, name, kind) VALUES (?, 'general', 'text')").bind(rid).run();
+      await env.DB.prepare("INSERT INTO channels (room_id, name, kind) VALUES (?, 'Voice Lounge', 'voice')").bind(rid).run();
+    }
     return Response.json({ ok: true });
+  }
+
+  if (body.action === "create_channel") {
+    const room = await env.DB.prepare("SELECT owner FROM rooms WHERE id = ?").bind(body.roomId).first();
+    if (!room || room.owner !== body.username) return Response.json({ error: "Owner only" }, { status: 403 });
+    await env.DB.prepare("INSERT INTO channels (room_id, name, kind) VALUES (?, ?, ?)")
+      .bind(body.roomId, body.name, body.kind).run();
+    return Response.json({ ok: true });
+  }
+
+  if (body.action === "invite_room") {
+    const room = await env.DB.prepare("SELECT members FROM rooms WHERE id = ?").bind(body.roomId).first();
+    const userExists = await env.DB.prepare("SELECT username FROM users WHERE username = ?").bind(body.invitee).first();
+    if (!room) return Response.json({ error: "Server not found" }, { status: 404 });
+    if (!userExists) return Response.json({ error: "User does not exist" }, { status: 404 });
+
+    const updated = Array.from(new Set([...room.members.split(",").map((m) => m.trim()), body.invitee])).join(",");
+    await env.DB.prepare("UPDATE rooms SET members = ? WHERE id = ?").bind(updated, body.roomId).run();
+    return Response.json({ ok: true });
+  }
+
+  if (body.action === "server_command") {
+    const room = await env.DB.prepare("SELECT * FROM rooms WHERE id = ?").bind(body.roomId).first();
+    if (!room) return Response.json({ error: "Room not found" }, { status: 404 });
+    if (room.owner !== body.sender) return Response.json({ error: "Only the server owner can run commands." }, { status: 403 });
+
+    const [cmd, ...args] = body.command.trim().split(/\s+/);
+    const argStr = args.join(" ");
+
+    if (cmd === "/kick") {
+      const target = (args[0] || "").toLowerCase().replace(/^@/, "");
+      if (!target || target === room.owner) return Response.json({ error: "Invalid kick target." }, { status: 400 });
+      const filtered = room.members.split(",").map((m) => m.trim()).filter((m) => m && m !== target).join(",");
+      await env.DB.prepare("UPDATE rooms SET members = ? WHERE id = ?").bind(filtered, body.roomId).run();
+      return Response.json({ notice: `Kicked @${target} from the server.` });
+    }
+
+    if (cmd === "/invite") {
+      const target = (args[0] || "").toLowerCase().replace(/^@/, "");
+      const u = await env.DB.prepare("SELECT username FROM users WHERE username = ?").bind(target).first();
+      if (!u) return Response.json({ error: `User @${target} not found.` }, { status: 404 });
+      const updated = Array.from(new Set([...room.members.split(",").map((m) => m.trim()), target])).join(",");
+      await env.DB.prepare("UPDATE rooms SET members = ? WHERE id = ?").bind(updated, body.roomId).run();
+      return Response.json({ notice: `Invited @${target} to ${room.name}.` });
+    }
+
+    if (cmd === "/rename") {
+      if (!argStr) return Response.json({ error: "Provide a new server name." }, { status: 400 });
+      await env.DB.prepare("UPDATE rooms SET name = ? WHERE id = ?").bind(argStr, body.roomId).run();
+      return Response.json({ notice: `Server renamed to "${argStr}".` });
+    }
+
+    if (cmd === "/clear") {
+      if (body.channelId) {
+        await env.DB.prepare("DELETE FROM messages WHERE channel_id = ?").bind(body.channelId).run();
+      } else {
+        await env.DB.prepare("DELETE FROM messages WHERE room_id = ?").bind(body.roomId).run();
+      }
+      return Response.json({ notice: "Channel messages cleared." });
+    }
+
+    if (cmd === "/help") {
+      return Response.json({
+        notice: "Owner Commands: /invite @user | /kick @user | /rename New Name | /clear | /help",
+      });
+    }
+
+    return Response.json({ error: `Unknown command: ${cmd}. Try /help` }, { status: 400 });
   }
 
   if (body.action === "send") {
     await env.DB.prepare(
-      "INSERT INTO messages (sender, receiver, content, room_id) VALUES (?, ?, ?, ?)"
-    ).bind(body.sender, body.receiver || "", body.content, body.roomId || null).run();
+      "INSERT INTO messages (sender, receiver, content, room_id, channel_id) VALUES (?, ?, ?, ?, ?)"
+    ).bind(body.sender, body.receiver || "", body.content, body.roomId || null, body.channelId || null).run();
     return Response.json({ ok: true });
   }
 
