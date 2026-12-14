@@ -9,14 +9,15 @@
 <body>
   <!-- AUTH SCREEN -->
   <div id="auth-screen" class="centered-container">
-    <div class="auth-card">
+    <div class="auth-card animate-pop">
+      <div class="auth-badge"><i data-lucide="flame"></i></div>
       <h1 class="brand-title">DAEDELOS</h1>
-      <p class="subtitle">Direct & Server Comms</p>
+      <p class="subtitle">Next-Gen Encrypted & Direct Comms</p>
       <input type="text" id="auth-username" placeholder="Username" autocomplete="off" />
       <input type="password" id="auth-password" placeholder="Password" />
       <div class="auth-buttons">
-        <button id="btn-login" class="btn-primary">Login</button>
-        <button id="btn-register" class="btn-secondary">Create Account</button>
+        <button id="btn-login" class="btn-primary">Sign In</button>
+        <button id="btn-register" class="btn-secondary">Register</button>
       </div>
       <p id="auth-error" class="error-text"></p>
     </div>
@@ -24,54 +25,77 @@
 
   <!-- MAIN APP SCREEN -->
   <div id="app-screen" class="app-layout hidden">
-    <!-- FAR-LEFT SERVER & DM RAIL -->
+    <!-- FAR-LEFT SERVER RAIL -->
     <nav class="server-rail">
-      <button id="btn-home-dms" class="rail-icon active" title="Direct Messages & Friends">D</button>
+      <button id="btn-home-dms" class="rail-icon active" title="Direct Messages">
+        <i data-lucide="flame"></i>
+        <span class="rail-pill"></span>
+      </button>
       <div class="rail-divider"></div>
       <div id="server-list" class="server-list"></div>
-      <button id="btn-open-room-modal" class="rail-icon add-btn" title="Create Server or Group Chat">+</button>
+      <button id="btn-open-room-modal" class="rail-icon add-btn" title="Create Server or Group">
+        <i data-lucide="plus"></i>
+      </button>
     </nav>
 
-    <!-- SIDEBAR -->
+    <!-- CHANNEL / DM SIDEBAR -->
     <aside class="sidebar">
       <div class="sidebar-header">
         <span class="brand-logo">DAEDELOS</span>
-        <button id="btn-open-profile" class="btn-small">Edit Profile</button>
+        <button id="btn-open-room-modal-top" class="icon-btn" title="New Group / Server">
+          <i data-lucide="message-square-plus"></i>
+        </button>
       </div>
 
-      <!-- ADD FRIEND BAR -->
-      <div class="add-friend-box">
-        <input type="text" id="friend-search-input" placeholder="Add friend by username..." />
-        <button id="btn-send-friend" class="btn-primary btn-xs">Add</button>
-      </div>
-      <p id="friend-status-msg" class="status-hint"></p>
-
-      <!-- PENDING REQUESTS -->
-      <div id="pending-section" class="sidebar-section hidden">
-        <label>FRIEND REQUESTS</label>
-        <ul id="pending-list"></ul>
-      </div>
-
-      <!-- FRIENDS / DMS -->
-      <div class="sidebar-section">
-        <label>FRIENDS & DIRECT MESSAGES</label>
-        <ul id="friend-list"></ul>
-      </div>
-
-      <!-- GROUP CHATS -->
-      <div class="sidebar-section">
-        <label>GROUP CHATS</label>
-        <ul id="group-list"></ul>
-      </div>
-
-      <!-- CURRENT USER CARD -->
-      <div class="my-user-bar">
-        <img id="my-avatar-thumb" class="avatar-sm" src="" alt="" />
-        <div class="my-user-info">
-          <div id="my-display-name"></div>
-          <small id="my-username-tag"></small>
+      <!-- ADD FRIEND INPUT -->
+      <div class="sidebar-pad">
+        <div class="add-friend-box">
+          <input type="text" id="friend-search-input" placeholder="Add friend by username..." />
+          <button id="btn-send-friend" class="btn-primary btn-xs" title="Send Friend Request">
+            <i data-lucide="user-plus"></i>
+          </button>
         </div>
-        <button id="btn-logout" class="btn-logout">Exit</button>
+        <p id="friend-status-msg" class="status-hint"></p>
+      </div>
+
+      <!-- SCROLLABLE LISTS -->
+      <div class="sidebar-scroll">
+        <div id="pending-section" class="sidebar-section hidden">
+          <label>PENDING REQUESTS</label>
+          <ul id="pending-list"></ul>
+        </div>
+
+        <div class="sidebar-section">
+          <label>DIRECT MESSAGES</label>
+          <ul id="friend-list"></ul>
+        </div>
+
+        <div class="sidebar-section">
+          <label>GROUP CHATS</label>
+          <ul id="group-list"></ul>
+        </div>
+      </div>
+
+      <!-- DISCORD-STYLE BOTTOM USER DOCK -->
+      <div class="my-user-bar">
+        <div class="user-dock-left" id="btn-open-profile" title="Customize Profile">
+          <div class="avatar-wrap">
+            <img id="my-avatar-thumb" class="avatar-sm" src="" alt="" />
+            <span class="status-dot"></span>
+          </div>
+          <div class="my-user-info">
+            <div id="my-display-name"></div>
+            <small id="my-username-tag"></small>
+          </div>
+        </div>
+        <div class="dock-actions">
+          <button id="btn-dock-settings" class="icon-btn" title="Edit Profile">
+            <i data-lucide="settings"></i>
+          </button>
+          <button id="btn-logout" class="icon-btn danger-hover" title="Sign Out">
+            <i data-lucide="log-out"></i>
+          </button>
+        </div>
       </div>
     </aside>
 
@@ -79,17 +103,26 @@
     <main class="main-panel">
       <header class="chat-header">
         <div class="header-left">
+          <i id="header-channel-icon" data-lucide="at-sign" class="muted-icon"></i>
           <span id="chat-with-title">Select a friend, group, or server</span>
-          <button id="btn-view-profile" class="btn-small hidden">View Profile</button>
         </div>
-        <div id="call-controls" class="call-actions hidden">
-          <button id="btn-audio-call" class="btn-icon">📞 Voice</button>
-          <button id="btn-video-call" class="btn-icon">📹 Video</button>
+        <div class="header-right">
+          <div id="call-controls" class="call-actions hidden">
+            <button id="btn-audio-call" class="icon-btn" title="Start Voice Call">
+              <i data-lucide="phone"></i>
+            </button>
+            <button id="btn-video-call" class="icon-btn" title="Start Video Call">
+              <i data-lucide="video"></i>
+            </button>
+            <button id="btn-view-profile" class="icon-btn" title="View User Profile">
+              <i data-lucide="user-circle"></i>
+            </button>
+          </div>
         </div>
       </header>
 
       <!-- ACTIVE CALL OVERLAY -->
-      <section id="call-stage" class="call-stage hidden">
+      <section id="call-stage" class="call-stage hidden animate-slide-down">
         <div class="video-grid">
           <div class="video-box">
             <video id="remote-video" autoplay playsinline></video>
@@ -101,53 +134,88 @@
           </div>
         </div>
         <div class="call-toolbar">
-          <button id="btn-toggle-mic" class="btn-control">Mute Mic</button>
-          <button id="btn-toggle-cam" class="btn-control">Toggle Cam</button>
-          <button id="btn-share-screen" class="btn-control">🖥️ Share Screen</button>
-          <button id="btn-end-call" class="btn-danger">End Call</button>
+          <button id="btn-toggle-mic" class="call-btn" title="Mute / Unmute">
+            <i data-lucide="mic"></i>
+          </button>
+          <button id="btn-toggle-cam" class="call-btn" title="Camera On / Off">
+            <i data-lucide="video"></i>
+          </button>
+          <button id="btn-share-screen" class="call-btn" title="Share Screen">
+            <i data-lucide="monitor-up"></i>
+          </button>
+          <button id="btn-end-call" class="call-btn end-call" title="Disconnect">
+            <i data-lucide="phone-off"></i>
+          </button>
         </div>
       </section>
 
-      <!-- INCOMING CALL MODAL -->
-      <div id="incoming-call-banner" class="incoming-banner hidden">
-        <span id="incoming-caller-text">Incoming call...</span>
-        <div>
-          <button id="btn-accept-call" class="btn-primary">Answer</button>
-          <button id="btn-reject-call" class="btn-danger">Decline</button>
+      <!-- INCOMING CALL BANNER -->
+      <div id="incoming-call-banner" class="incoming-banner hidden animate-slide-down">
+        <div class="incoming-info">
+          <i data-lucide="phone-incoming" class="pulse-red"></i>
+          <span id="incoming-caller-text">Incoming call...</span>
+        </div>
+        <div class="incoming-actions">
+          <button id="btn-accept-call" class="btn-primary btn-xs">Accept</button>
+          <button id="btn-reject-call" class="btn-danger btn-xs">Decline</button>
         </div>
       </div>
 
       <!-- MESSAGE FEED -->
-      <div id="message-feed" class="message-feed"></div>
+      <div id="message-feed" class="message-feed">
+        <div class="empty-state">
+          <i data-lucide="flame" class="empty-flame"></i>
+          <h3>Welcome to Daedelos</h3>
+          <p>Select a friend or server on the left to start chatting or calling.</p>
+        </div>
+      </div>
 
       <!-- @MENTION AUTOCOMPLETE POPUP -->
       <div id="mention-popup" class="mention-popup hidden"></div>
 
       <!-- MESSAGE INPUT -->
       <form id="message-form" class="message-form hidden">
-        <input type="text" id="message-input" placeholder="Message... (type @username to mention)" autocomplete="off" required />
-        <button type="submit" class="btn-primary">Send</button>
+        <div class="input-wrapper">
+          <input type="text" id="message-input" placeholder="Message... (type @username to mention)" autocomplete="off" required />
+          <button type="submit" class="send-btn" title="Send Message">
+            <i data-lucide="send-horizontal"></i>
+          </button>
+        </div>
       </form>
     </main>
   </div>
 
-  <!-- PROFILE MODAL (VIEW & EDIT) -->
+  <!-- PROFILE MODAL (VIEW & FILE UPLOAD CUSTOMIZER) -->
   <div id="profile-modal" class="modal-backdrop hidden">
-    <div class="modal-card profile-card">
+    <div class="modal-card profile-card animate-pop">
       <div id="profile-banner-preview" class="profile-banner"></div>
       <div class="profile-body">
         <img id="profile-avatar-preview" class="profile-avatar-lg" src="" alt="" />
-        <h2 id="profile-view-display"></h2>
-        <p id="profile-view-user" class="muted"></p>
-        <p id="profile-view-bio" class="bio-text"></p>
+        
+          <h2 id="profile-view-display"></h2>
+          <p id="profile-view-user" class="muted"></p>
+        </div>
+        <div id="profile-view-bio" class="bio-text"></div>
 
-        <!-- EDIT CONTROLS (ONLY SHOWN FOR OWN PROFILE) -->
+        <!-- EDIT CONTROLS (OWN PROFILE ONLY) -->
         <div id="profile-edit-fields" class="edit-fields hidden">
+          <label class="field-label">DISPLAY NAME</label>
           <input type="text" id="edit-display-name" placeholder="Display Name" />
-          <input type="text" id="edit-avatar-url" placeholder="Avatar Image URL (https://...)" />
-          <input type="text" id="edit-banner-url" placeholder="Banner Image URL (https://...)" />
-          <textarea id="edit-bio" rows="3" placeholder="Write a bio..."></textarea>
-          <button id="btn-save-profile" class="btn-primary">Save Profile</button>
+
+          <div class="upload-row">
+            <label class="upload-btn">
+              <i data-lucide="image-plus"></i> Upload Avatar
+              <input type="file" id="upload-avatar-file" accept="image/*" hidden />
+            </label>
+            <label class="upload-btn">
+              <i data-lucide="panorama"></i> Upload Banner
+              <input type="file" id="upload-banner-file" accept="image/*" hidden />
+            </label>
+          </div>
+
+          <label class="field-label">ABOUT ME</label>
+          <textarea id="edit-bio" rows="2" placeholder="Tell others about yourself..."></textarea>
+          <button id="btn-save-profile" class="btn-primary">Save Changes</button>
         </div>
 
         <button id="btn-close-profile" class="btn-secondary">Close</button>
@@ -157,7 +225,7 @@
 
   <!-- CREATE SERVER / GROUP MODAL -->
   <div id="room-modal" class="modal-backdrop hidden">
-    <div class="modal-card">
+    <div class="modal-card animate-pop">
       <h3>Create Server or Group Chat</h3>
       <select id="room-type">
         <option value="group">Group Chat</option>
