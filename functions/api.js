@@ -39,16 +39,19 @@ export async function onRequestGet(context) {
     const roomId = url.searchParams.get("roomId");
     if (roomId && roomId !== "null") {
       const { results } = await env.DB.prepare(
-        "SELECT sender, content, created_at FROM messages WHERE room_id = ? ORDER BY id ASC LIMIT 100"
+        `SELECT m.id, m.sender, m.content, m.created_at, u.display_name, u.avatar_url
+         FROM messages m LEFT JOIN users u ON m.sender = u.username
+         WHERE m.room_id = ? ORDER BY m.id ASC LIMIT 100`
       ).bind(roomId).all();
       return Response.json({ messages: results || [] });
     } else {
       const u1 = url.searchParams.get("u1");
       const u2 = url.searchParams.get("u2");
       const { results } = await env.DB.prepare(
-        `SELECT sender, receiver, content, created_at FROM messages
-         WHERE room_id IS NULL AND ((sender = ? AND receiver = ?) OR (sender = ? AND receiver = ?))
-         ORDER BY id ASC LIMIT 100`
+        `SELECT m.id, m.sender, m.receiver, m.content, m.created_at, u.display_name, u.avatar_url
+         FROM messages m LEFT JOIN users u ON m.sender = u.username
+         WHERE m.room_id IS NULL AND ((m.sender = ? AND m.receiver = ?) OR (m.sender = ? AND m.receiver = ?))
+         ORDER BY m.id ASC LIMIT 100`
       ).bind(u1, u2, u2, u1).all();
       return Response.json({ messages: results || [] });
     }
