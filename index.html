@@ -11,7 +11,7 @@
   <div id="auth-screen" class="centered-container">
     <div class="auth-card">
       <h1 class="brand-title">DAEDELOS</h1>
-      <p class="subtitle">Encrypted & Direct Comms</p>
+      <p class="subtitle">Direct & Server Comms</p>
       <input type="text" id="auth-username" placeholder="Username" autocomplete="off" />
       <input type="password" id="auth-password" placeholder="Password" />
       <div class="auth-buttons">
@@ -24,27 +24,67 @@
 
   <!-- MAIN APP SCREEN -->
   <div id="app-screen" class="app-layout hidden">
+    <!-- FAR-LEFT SERVER & DM RAIL -->
+    <nav class="server-rail">
+      <button id="btn-home-dms" class="rail-icon active" title="Direct Messages & Friends">D</button>
+      <div class="rail-divider"></div>
+      <div id="server-list" class="server-list"></div>
+      <button id="btn-open-room-modal" class="rail-icon add-btn" title="Create Server or Group Chat">+</button>
+    </nav>
+
     <!-- SIDEBAR -->
     <aside class="sidebar">
       <div class="sidebar-header">
         <span class="brand-logo">DAEDELOS</span>
-        <span id="current-user-badge" class="user-badge"></span>
+        <button id="btn-open-profile" class="btn-small">Edit Profile</button>
       </div>
+
+      <!-- ADD FRIEND BAR -->
+      <div class="add-friend-box">
+        <input type="text" id="friend-search-input" placeholder="Add friend by username..." />
+        <button id="btn-send-friend" class="btn-primary btn-xs">Add</button>
+      </div>
+      <p id="friend-status-msg" class="status-hint"></p>
+
+      <!-- PENDING REQUESTS -->
+      <div id="pending-section" class="sidebar-section hidden">
+        <label>FRIEND REQUESTS</label>
+        <ul id="pending-list"></ul>
+      </div>
+
+      <!-- FRIENDS / DMS -->
       <div class="sidebar-section">
-        <label>USERS</label>
-        <ul id="user-list"></ul>
+        <label>FRIENDS & DIRECT MESSAGES</label>
+        <ul id="friend-list"></ul>
       </div>
-      <button id="btn-logout" class="btn-logout">Sign Out</button>
+
+      <!-- GROUP CHATS -->
+      <div class="sidebar-section">
+        <label>GROUP CHATS</label>
+        <ul id="group-list"></ul>
+      </div>
+
+      <!-- CURRENT USER CARD -->
+      <div class="my-user-bar">
+        <img id="my-avatar-thumb" class="avatar-sm" src="" alt="" />
+        <div class="my-user-info">
+          <div id="my-display-name"></div>
+          <small id="my-username-tag"></small>
+        </div>
+        <button id="btn-logout" class="btn-logout">Exit</button>
+      </div>
     </aside>
 
-    <!-- CHAT & CALL AREA -->
+    <!-- MAIN CHAT & CALL AREA -->
     <main class="main-panel">
-      <!-- TOP BAR -->
       <header class="chat-header">
-        <div id="chat-with-title">Select a user to message or call</div>
+        <div class="header-left">
+          <span id="chat-with-title">Select a friend, group, or server</span>
+          <button id="btn-view-profile" class="btn-small hidden">View Profile</button>
+        </div>
         <div id="call-controls" class="call-actions hidden">
-          <button id="btn-audio-call" class="btn-icon" title="Normal Voice Call">📞 Voice Call</button>
-          <button id="btn-video-call" class="btn-icon" title="Video Call">📹 Video Call</button>
+          <button id="btn-audio-call" class="btn-icon">📞 Voice</button>
+          <button id="btn-video-call" class="btn-icon">📹 Video</button>
         </div>
       </header>
 
@@ -55,7 +95,7 @@
             <video id="remote-video" autoplay playsinline></video>
             <span id="remote-label" class="video-label">Remote</span>
           </div>
-          <div class="video-box local-box">
+          <div class="video-box">
             <video id="local-video" autoplay muted playsinline></video>
             <span class="video-label">You</span>
           </div>
@@ -80,12 +120,56 @@
       <!-- MESSAGE FEED -->
       <div id="message-feed" class="message-feed"></div>
 
+      <!-- @MENTION AUTOCOMPLETE POPUP -->
+      <div id="mention-popup" class="mention-popup hidden"></div>
+
       <!-- MESSAGE INPUT -->
       <form id="message-form" class="message-form hidden">
-        <input type="text" id="message-input" placeholder="Send a message..." autocomplete="off" required />
+        <input type="text" id="message-input" placeholder="Message... (type @username to mention)" autocomplete="off" required />
         <button type="submit" class="btn-primary">Send</button>
       </form>
     </main>
+  </div>
+
+  <!-- PROFILE MODAL (VIEW & EDIT) -->
+  <div id="profile-modal" class="modal-backdrop hidden">
+    <div class="modal-card profile-card">
+      <div id="profile-banner-preview" class="profile-banner"></div>
+      <div class="profile-body">
+        <img id="profile-avatar-preview" class="profile-avatar-lg" src="" alt="" />
+        <h2 id="profile-view-display"></h2>
+        <p id="profile-view-user" class="muted"></p>
+        <p id="profile-view-bio" class="bio-text"></p>
+
+        <!-- EDIT CONTROLS (ONLY SHOWN FOR OWN PROFILE) -->
+        <div id="profile-edit-fields" class="edit-fields hidden">
+          <input type="text" id="edit-display-name" placeholder="Display Name" />
+          <input type="text" id="edit-avatar-url" placeholder="Avatar Image URL (https://...)" />
+          <input type="text" id="edit-banner-url" placeholder="Banner Image URL (https://...)" />
+          <textarea id="edit-bio" rows="3" placeholder="Write a bio..."></textarea>
+          <button id="btn-save-profile" class="btn-primary">Save Profile</button>
+        </div>
+
+        <button id="btn-close-profile" class="btn-secondary">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- CREATE SERVER / GROUP MODAL -->
+  <div id="room-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h3>Create Server or Group Chat</h3>
+      <select id="room-type">
+        <option value="group">Group Chat</option>
+        <option value="server">Custom Server</option>
+      </select>
+      <input type="text" id="room-name" placeholder="Server or Group Name" />
+      <input type="text" id="room-members" placeholder="Invite friends (comma-separated usernames)" />
+      <div class="auth-buttons">
+        <button id="btn-create-room" class="btn-primary">Create</button>
+        <button id="btn-close-room" class="btn-secondary">Cancel</button>
+      </div>
+    </div>
   </div>
 
   <script src="app.js"></script>
