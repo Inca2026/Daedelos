@@ -1,20 +1,57 @@
-// Dynamically load PeerJS by joining URL parts
+// Dynamically load PeerJS & Lucide SVG Icons by joining URL parts
 const peerScript = document.createElement("script");
 peerScript.src = ["https://", "unpkg.com/", "peerjs@1.5.4/", "dist/", "peerjs.min.js"].join("");
 document.head.appendChild(peerScript);
+
+const iconScript = document.createElement("script");
+iconScript.src = ["https://", "unpkg.com/", "lucide@latest/", "dist/umd/", "lucide.min.js"].join("");
+iconScript.onload = () => window.lucide && window.lucide.createIcons();
+document.head.appendChild(iconScript);
+
+function refreshIcons() {
+  if (window.lucide) window.lucide.createIcons();
+}
 
 let currentUser = null;
 let myProfile = {};
 let activeChat = null;
 let friendsCache = [];
 let roomsCache = [];
+let pendingAvatarData = "";
+let pendingBannerData = "";
 let peer = null;
 let currentCall = null;
 let localStream = null;
 let incomingCallObj = null;
 
 const PEER_PREFIX = "daedelos-v1-";
-const DEFAULT_AVATAR = "data:image/svg+xml;utf8,<svg xmlns='http://w3.org' width='100' height='100'><rect width='100' height='100' fill='%23dc2626'/></svg>";
+const DEFAULT_AVATAR = "data:image/svg+xml;utf8,<svg xmlns='http://w3.org' width='100' height='100'><rect width='100' height='100' fill='%23e11d48'/></svg>";
+
+// Resize & compress uploaded image files to fit cleanly in D1
+function compressImageFile(file, maxWidth, maxHeight) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        let w = img.width;
+        let h = img.height;
+        if (w > maxWidth || h > maxHeight) {
+          const ratio = Math.min(maxWidth / w, maxHeight / h);
+          w = Math.round(w * ratio);
+          h = Math.round(h * ratio);
+        }
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/jpeg", 0.8));
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 // --- AUTH ---
 async function handleAuth(action) {
@@ -42,6 +79,7 @@ document.getElementById("btn-logout").onclick = () => location.reload();
 async function startApp() {
   document.getElementById("auth-screen").classList.add("hidden");
   document.getElementById("app-screen").classList.remove("hidden");
+  refreshIcons();
 
   initPeer();
   await loadMyProfile();
@@ -124,7 +162,7 @@ async function refreshSidebar() {
       const btn = document.createElement("button");
       btn.className = "rail-icon";
       btn.title = room.name;
-      btn.textContent = room.name.slice(0, 2).toUpperCase();
+      btn.innerHTML = `${room.name.slice(0, 2).toUpperCase()}<span class="rail-pill"></span>`;
       if (activeChat?.type === "room" && activeChat.room.id === room.id) btn.classList.add("active");
       btn.onclick = () => openRoom(room);
       serverList.appendChild(btn);
@@ -160,9 +198,8 @@ window.respondFriend = async (id, accept) => {
 
 function openDM(username) {
   activeChat = { type: "dm", target: username };
-  document.getElementById("chat-with-title").textContent = `@${username}`;
+  document.getElementById("chat-with-title").textContent = username;
   document.getElementById("call-controls").classList.remove("hidden");
-  document.getElementById("btn-view-profile").classList.remove("hidden");
   document.getElementById("message-form").classList.remove("hidden");
   refreshSidebar();
   loadMessages();
@@ -170,17 +207,16 @@ function openDM(username) {
 
 function openRoom(room) {
   activeChat = { type: "room", room };
-  const prefix = room.type === "server" ? "SERVER:" : "GROUP:";
-  document.getElementById("chat-with-title").textContent = `${prefix} ${room.name} (${room.members})`;
+  document.getElementById("chat-with-title").textContent = `${room.name} (${room.members})`;
   document.getElementById("call-controls").classList.add("hidden");
-  document.getElementById("btn-view-profile").classList.add("hidden");
   document.getElementById("message-form").classList.remove("hidden");
   refreshSidebar();
   loadMessages();
 }
 
-document.getElementById("btn-open-room-modal").onclick = () =>
-  document.getElementById("room-modal").classList.remove("hidden");
+const openRoomModal = () => document.getElementById("room-modal").classList.remove("hidden");
+document.getElementById("btn-open-room-modal").onclick = openRoomModal;
+document.getElementById("btn-open-room-modal-top").onclick = openRoomModal;
 document.getElementById("btn-close-room").onclick = () =>
   document.getElementById("room-modal").classList.add("hidden");
 
@@ -203,34 +239,51 @@ document.getElementById("btn-create-room").onclick = async () => {
   document.getElementById("room-modal").classList.add("hidden");
   refreshSidebar();
 };
-// --- PROFILE VIEWER & CUSTOMIZER ---
+// --- PROFILE VIEWER & FILE UPLOAD CUSTOMIZER ---
 async function openProfileModal(username) {
   const res = await fetch(`/api?action=profile&username=${username}`);
   const data = await res.json();
   const u = data.user || { username };
 
+  pendingAvatarData = u.avatar_url || "";
+  pendingBannerData = u.banner_url || "";
+
   document.getElementById("profile-view-display").textContent = u.display_name || u.username;
   document.getElementById("profile-view-user").textContent = `@${u.username}`;
   document.getElementById("profile-view-bio").textContent = u.bio || "No bio set yet.";
-  document.getElementById("profile-avatar-preview").src = u.avatar_url || DEFAULT_AVATAR;
+  document.getElementById("profile-avatar-preview").src = pendingAvatarData || DEFAULT_AVATAR;
 
   const bannerEl = document.getElementById("profile-banner-preview");
-  bannerEl.style.backgroundImage = u.banner_url ? `url('${u.banner_url}')` : "";
+  bannerEl.style.backgroundImage = pendingBannerData ? `url('${pendingBannerData}')` : "";
 
   const editBox = document.getElementById("profile-edit-fields");
   if (username === currentUser) {
     editBox.classList.remove("hidden");
     document.getElementById("edit-display-name").value = u.display_name || "";
-    document.getElementById("edit-avatar-url").value = u.avatar_url || "";
-    document.getElementById("edit-banner-url").value = u.banner_url || "";
     document.getElementById("edit-bio").value = u.bio || "";
   } else {
     editBox.classList.add("hidden");
   }
   document.getElementById("profile-modal").classList.remove("hidden");
+  refreshIcons();
 }
 
+document.getElementById("upload-avatar-file").onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  pendingAvatarData = await compressImageFile(file, 200, 200);
+  document.getElementById("profile-avatar-preview").src = pendingAvatarData;
+};
+
+document.getElementById("upload-banner-file").onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  pendingBannerData = await compressImageFile(file, 600, 220);
+  document.getElementById("profile-banner-preview").style.backgroundImage = `url('${pendingBannerData}')`;
+};
+
 document.getElementById("btn-open-profile").onclick = () => openProfileModal(currentUser);
+document.getElementById("btn-dock-settings").onclick = () => openProfileModal(currentUser);
 document.getElementById("btn-view-profile").onclick = () => {
   if (activeChat?.type === "dm") openProfileModal(activeChat.target);
 };
@@ -245,8 +298,8 @@ document.getElementById("btn-save-profile").onclick = async () => {
       action: "update_profile",
       username: currentUser,
       display_name: document.getElementById("edit-display-name").value.trim(),
-      avatar_url: document.getElementById("edit-avatar-url").value.trim(),
-      banner_url: document.getElementById("edit-banner-url").value.trim(),
+      avatar_url: pendingAvatarData,
+      banner_url: pendingBannerData,
       bio: document.getElementById("edit-bio").value.trim(),
     }),
   });
@@ -405,16 +458,14 @@ document.getElementById("btn-toggle-mic").onclick = (e) => {
   const track = localStream?.getAudioTracks()[0];
   if (!track) return;
   track.enabled = !track.enabled;
-  e.target.textContent = track.enabled ? "Mute Mic" : "Unmute Mic";
-  e.target.classList.toggle("active", !track.enabled);
+  e.currentTarget.classList.toggle("active", !track.enabled);
 };
 
 document.getElementById("btn-toggle-cam").onclick = (e) => {
   const track = localStream?.getVideoTracks()[0];
   if (!track) return;
   track.enabled = !track.enabled;
-  e.target.textContent = track.enabled ? "Toggle Cam" : "Cam Off";
-  e.target.classList.toggle("active", !track.enabled);
+  e.currentTarget.classList.toggle("active", !track.enabled);
 };
 
 document.getElementById("btn-share-screen").onclick = async () => {
