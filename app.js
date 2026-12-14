@@ -1,4 +1,3 @@
-// Dynamically load PeerJS & Lucide SVG Icons by joining URL parts
 const peerScript = document.createElement("script");
 peerScript.src = ["https://", "unpkg.com/", "peerjs@1.5.4/", "dist/", "peerjs.min.js"].join("");
 document.head.appendChild(peerScript);
@@ -7,6 +6,10 @@ const iconScript = document.createElement("script");
 iconScript.src = ["https://", "unpkg.com/", "lucide@latest/", "dist/umd/", "lucide.min.js"].join("");
 iconScript.onload = () => window.lucide && window.lucide.createIcons();
 document.head.appendChild(iconScript);
+
+const zipScript = document.createElement("script");
+zipScript.src = ["https://", "unpkg.com/", "jszip@3.10.1/", "dist/", "jszip.min.js"].join("");
+document.head.appendChild(zipScript);
 
 function refreshIcons() {
   if (window.lucide) window.lucide.createIcons();
@@ -19,8 +22,12 @@ let activeChat = null;
 let lastMessageSignature = "";
 let friendsCache = [];
 let roomsCache = [];
+let serverBotsCache = [];
+let serverEmojisCache = [];
+let lastKnownMembers = [];
 let pendingAvatarData = "";
 let pendingBannerData = "";
+let pendingChatMedia = "";
 let peer = null;
 let currentCall = null;
 let localStream = null;
@@ -28,6 +35,15 @@ let incomingCallObj = null;
 
 const PEER_PREFIX = "daedelos-v1-";
 const DEFAULT_AVATAR = "data:image/svg+xml;utf8,<svg xmlns='http://w3.org' width='100' height='100'><rect width='100' height='100' fill='%23e11d48'/></svg>";
+
+const BUILTIN_GIFS = [
+  ["https://", "https://giphy.com", "l0MYt5jPR6QX5pnqM/giphy.gif"].join(""),
+  ["https://", "https://giphy.com", "26u4cqiYI30juCOGY/giphy.gif"].join(""),
+  ["https://", "https://giphy.com", "3o7abKhOpu0NwenH3O/giphy.gif"].join(""),
+  ["https://", "https://giphy.com", "xT9IgG50Fb7Mi0prBC/giphy.gif"].join(""),
+  ["https://", "https://giphy.com", "111ebonMs90YLu/giphy.gif"].join(""),
+  ["https://", "https://giphy.com", "3o7TKSjRrfIPjeiVyM/giphy.gif"].join("")
+];
 
 function compressImageFile(file, maxWidth, maxHeight) {
   return new Promise((resolve) => {
@@ -46,7 +62,7 @@ function compressImageFile(file, maxWidth, maxHeight) {
         canvas.width = w;
         canvas.height = h;
         canvas.getContext("2d").drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL("image/jpeg", 0.8));
+        resolve(canvas.toDataURL("image/png", 0.85));
       };
       img.src = e.target.result;
     };
@@ -54,7 +70,6 @@ function compressImageFile(file, maxWidth, maxHeight) {
   });
 }
 
-// --- AUTH ---
 async function handleAuth(action) {
   const username = document.getElementById("auth-username").value.trim().toLowerCase();
   const password = document.getElementById("auth-password").value;
@@ -76,7 +91,6 @@ document.getElementById("btn-login").onclick = () => handleAuth("login");
 document.getElementById("btn-register").onclick = () => handleAuth("register");
 document.getElementById("btn-logout").onclick = () => location.reload();
 
-// --- INIT ---
 async function startApp() {
   document.getElementById("auth-screen").classList.add("hidden");
   document.getElementById("app-screen").classList.remove("hidden");
@@ -86,10 +100,14 @@ async function startApp() {
   await loadMyProfile();
   await refreshSidebar();
 
-  setInterval(() => {
-    refreshSidebar();
-    if (activeServer) loadServerMembers(activeServer.id);
-    if (activeChat) loadMessages(false);
+  setInterval(async () => {
+    await refreshSidebar();
+    if (activeServer) {
+      await loadServerChannels(activeServer.id);
+      await loadServerMembers(activeServer.id);
+      await loadServerEmojis(activeServer.id);
+    }
+    if (activeChat) await loadMessages(false);
   }, 2500);
 }
 
@@ -102,13 +120,16 @@ async function loadMyProfile() {
   document.getElementById("my-username-tag").textContent = `@${currentUser}`;
   document.getElementById("my-avatar-thumb").src = myProfile.avatar_url || DEFAULT_AVATAR;
 }
-// --- SIDEBAR: HOME (DMS/GROUPS) & SERVERS ---
 document.getElementById("btn-home-dms").onclick = () => {
   activeServer = null;
+  serverEmojisCache = [];
+  lastKnownMembers = [];
   document.getElementById("btn-home-dms").classList.add("active");
   document.getElementById("sidebar-title").textContent = "DAEDELOS";
   document.getElementById("home-sidebar-view").classList.remove("hidden");
   document.getElementById("server-sidebar-view").classList.add("hidden");
+  document.getElementById("btn-server-bots").classList.add("hidden");
+  document.getElementById("btn-server-emojis")?.classList.add("hidden");
   document.getElementById("btn-server-invite").classList.add("hidden");
   document.getElementById("btn-new-channel").classList.add("hidden");
   document.getElementById("btn-toggle-members").classList.add("hidden");
@@ -126,6 +147,17 @@ async function refreshSidebar() {
 
   const allLinks = fData.friends || [];
   roomsCache = rData.rooms || [];
+
+  if (activeServer) {
+    const updated = roomsCache.find((r) => r.id === activeServer.id);
+    if (updated) {
+      activeServer = updated;
+      document.getElementById("sidebar-title").textContent = updated.name;
+    } else {
+      document.getElementById("btn-home-dms").click();
+      return;
+    }
+  }
 
   const incoming = allLinks.filter((f) => f.receiver === currentUser && f.status === "pending");
   const pendingSec = document.getElementById("pending-section");
@@ -184,8 +216,12 @@ async function refreshSidebar() {
     }
   });
 }
+
 async function openServer(room) {
   activeServer = room;
+  lastKnownMembers = [];
+  const isOwner = room.owner === currentUser;
+
   document.getElementById("btn-home-dms").classList.remove("active");
   document.getElementById("sidebar-title").textContent = room.name;
   document.getElementById("home-sidebar-view").classList.add("hidden");
@@ -194,14 +230,16 @@ async function openServer(room) {
   document.getElementById("btn-toggle-members").classList.remove("hidden");
   document.getElementById("members-drawer").classList.remove("hidden");
 
-  if (room.owner === currentUser) {
-    document.getElementById("btn-new-channel").classList.remove("hidden");
-  } else {
-    document.getElementById("btn-new-channel").classList.add("hidden");
-  }
+  document.getElementById("btn-new-channel").classList.toggle("hidden", !isOwner);
+  document.getElementById("btn-server-bots").classList.toggle("hidden", !isOwner);
+  document.getElementById("btn-server-emojis")?.classList.toggle("hidden", !isOwner);
+  document.getElementById("btn-add-text-room").classList.toggle("hidden", !isOwner);
+  document.getElementById("btn-add-voice-room").classList.toggle("hidden", !isOwner);
 
   refreshIcons();
   refreshSidebar();
+  await loadServerBots(room.id);
+  await loadServerEmojis(room.id);
   await loadServerChannels(room.id);
   await loadServerMembers(room.id);
 }
@@ -219,12 +257,14 @@ async function loadServerChannels(roomId) {
   channels.forEach((ch) => {
     const li = document.createElement("li");
     const isVoice = ch.kind === "voice";
-    li.textContent = `${isVoice ? "🔊" : "#"} ${ch.name}`;
+    li.className = "channel-item";
+    li.innerHTML = `<i data-lucide="${isVoice ? "volume-2" : "hash"}"></i><span>${ch.name}</span>`;
     if (activeChat?.type === "channel" && activeChat.channel.id === ch.id) li.classList.add("active");
     li.onclick = () => selectServerChannel(activeServer, ch);
     (isVoice ? voiceList : textList).appendChild(li);
   });
 
+  refreshIcons();
   if (channels.length > 0 && (!activeChat || activeChat.room?.id !== roomId)) {
     selectServerChannel(activeServer, channels[0]);
   }
@@ -235,10 +275,12 @@ function selectServerChannel(room, channel) {
   lastMessageSignature = "";
   const isVoice = channel.kind === "voice";
   document.getElementById("chat-with-title").textContent = channel.name;
+  document.getElementById("header-icon-wrap").innerHTML = `<i data-lucide="${isVoice ? "volume-2" : "hash"}" class="muted-icon"></i>`;
   document.getElementById("message-form").classList.remove("hidden");
   document.getElementById("btn-view-profile").classList.add("hidden");
   document.getElementById("call-controls").classList.remove("hidden");
 
+  refreshIcons();
   loadServerChannels(room.id);
   loadMessages(true);
   if (isVoice) startCall(true);
@@ -247,10 +289,19 @@ function selectServerChannel(room, channel) {
 async function loadServerMembers(roomId) {
   const res = await fetch(`/api?action=room_members&roomId=${roomId}`);
   const data = await res.json();
+  const members = data.members || [];
+  const bots = data.bots || [];
+
+  if (lastKnownMembers.length > 0) {
+    const joined = members.filter((m) => !lastKnownMembers.includes(m.username));
+    for (const j of joined) await runServerBots("onMemberJoin", { user: j.username });
+  }
+  lastKnownMembers = members.map((m) => m.username);
+
   const list = document.getElementById("server-member-list");
   list.innerHTML = "";
 
-  (data.members || []).forEach((m) => {
+  members.forEach((m) => {
     const li = document.createElement("li");
     li.className = "member-item";
     li.onclick = () => openProfileModal(m.username);
@@ -261,8 +312,345 @@ async function loadServerMembers(roomId) {
     `;
     list.appendChild(li);
   });
+
+  bots.forEach((b) => {
+    const li = document.createElement("li");
+    li.className = "member-item";
+    li.innerHTML = `
+      <img src="${b.avatar_url || DEFAULT_AVATAR}" alt="" />
+      <span class="member-name">${b.display_name || b.username}</span>
+      <span class="bot-badge">${b.tag || "BOT"}</span>
+    `;
+    list.appendChild(li);
+  });
+}
+// --- CUSTOM SERVER EMOJIS, MEDIA UPLOAD & GIF PICKER ---
+async function loadServerEmojis(roomId) {
+  const res = await fetch(`/api?action=emojis&roomId=${roomId}`);
+  const data = await res.json();
+  serverEmojisCache = data.emojis || [];
+  renderEmojiGrids();
 }
 
+function renderEmojiGrids() {
+  const pickerGrid = document.getElementById("server-emoji-grid");
+  const manageGrid = document.getElementById("manage-emoji-grid");
+  if (pickerGrid) pickerGrid.innerHTML = "";
+  if (manageGrid) manageGrid.innerHTML = "";
+
+  if (serverEmojisCache.length === 0 && pickerGrid) {
+    pickerGrid.innerHTML = `<p class="muted" style="grid-column:1/-1;text-align:center;">No custom server emojis yet.</p>`;
+  }
+
+  serverEmojisCache.forEach((em) => {
+    if (pickerGrid) {
+      const tile = document.createElement("div");
+      tile.className = "emoji-tile";
+      tile.innerHTML = `<img src="${em.image_url}" alt=":${em.name}:" /><span>:${em.name}:</span>`;
+      tile.onclick = () => {
+        const input = document.getElementById("message-input");
+        input.value += ` :${em.name}: `;
+        document.getElementById("picker-popup").classList.add("hidden");
+        input.focus();
+      };
+      pickerGrid.appendChild(tile);
+    }
+    if (manageGrid) {
+      const tile = document.createElement("div");
+      tile.className = "emoji-tile";
+      tile.innerHTML = `<img src="${em.image_url}" alt=":${em.name}:" /><span>:${em.name}:</span>`;
+      manageGrid.appendChild(tile);
+    }
+  });
+}
+
+document.getElementById("btn-server-emojis")?.addEventListener("click", async () => {
+  if (!activeServer) return;
+  await loadServerEmojis(activeServer.id);
+  document.getElementById("emoji-modal").classList.remove("hidden");
+  refreshIcons();
+});
+document.getElementById("btn-close-emoji-modal").onclick = () =>
+  document.getElementById("emoji-modal").classList.add("hidden");
+
+document.getElementById("upload-emoji-file").onchange = async (e) => {
+  const file = e.target.files[0];
+  const rawName = document.getElementById("new-emoji-name").value.trim().toLowerCase().replace(/[^a-z0-9_]/g, "");
+  const status = document.getElementById("emoji-upload-status");
+  if (!file || !activeServer) return;
+  if (!rawName) return (status.textContent = "Enter an emoji shortcode name first!");
+
+  const dataUrl = await compressImageFile(file, 64, 64);
+  const res = await fetch("/api", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "add_emoji", roomId: activeServer.id, username: currentUser, name: rawName, imageUrl: dataUrl }),
+  });
+  status.textContent = res.ok ? `Added :${rawName}:!` : "Failed to save emoji.";
+  document.getElementById("new-emoji-name").value = "";
+  await loadServerEmojis(activeServer.id);
+  lastMessageSignature = "";
+  if (activeChat) loadMessages(true);
+};
+
+// GIF & Emoji Picker Toggles
+const pickerPopup = document.getElementById("picker-popup");
+document.getElementById("btn-toggle-picker").onclick = () => {
+  pickerPopup.classList.toggle("hidden");
+  renderEmojiGrids();
+  renderGifGrid(BUILTIN_GIFS);
+};
+
+document.getElementById("tab-server-emojis").onclick = (e) => {
+  e.target.classList.add("active");
+  document.getElementById("tab-gifs").classList.remove("active");
+  document.getElementById("picker-emoji-view").classList.remove("hidden");
+  document.getElementById("picker-gif-view").classList.add("hidden");
+};
+
+document.getElementById("tab-gifs").onclick = (e) => {
+  e.target.classList.add("active");
+  document.getElementById("tab-server-emojis").classList.remove("active");
+  document.getElementById("picker-gif-view").classList.remove("hidden");
+  document.getElementById("picker-emoji-view").classList.add("hidden");
+  renderGifGrid(BUILTIN_GIFS);
+};
+
+function renderGifGrid(urls) {
+  const grid = document.getElementById("gif-results-grid");
+  grid.innerHTML = "";
+  urls.forEach((url) => {
+    const img = document.createElement("img");
+    img.className = "gif-tile";
+    img.src = url;
+    img.onclick = async () => {
+      pickerPopup.classList.add("hidden");
+      await sendChatPayload("", url);
+    };
+    grid.appendChild(img);
+  });
+}
+
+document.getElementById("gif-search-input").addEventListener("keydown", async (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    const val = e.target.value.trim();
+    if (val.startsWith("http")) {
+      pickerPopup.classList.add("hidden");
+      e.target.value = "";
+      await sendChatPayload("", val);
+    }
+  }
+});
+
+// Chat Media File Attachment
+document.getElementById("chat-media-input").onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  if (file.type.startsWith("image/")) {
+    pendingChatMedia = await compressImageFile(file, 480, 480);
+  } else {
+    pendingChatMedia = await new Promise((res) => {
+      const r = new FileReader();
+      r.onload = (ev) => res(ev.target.result);
+      r.readAsDataURL(file);
+    });
+  }
+  document.getElementById("media-preview-name").textContent = `Attached: ${file.name}`;
+  document.getElementById("media-preview-bar").classList.remove("hidden");
+};
+
+document.getElementById("btn-clear-media").onclick = () => {
+  pendingChatMedia = "";
+  document.getElementById("media-preview-bar").classList.add("hidden");
+};
+// --- SERVER BOTS (.ZIP UPLOAD, EXAMPLE DOWNLOAD & RUNTIME) ---
+async function loadServerBots(roomId) {
+  const res = await fetch(`/api?action=bots&roomId=${roomId}`);
+  const data = await res.json();
+  serverBotsCache = data.bots || [];
+
+  const list = document.getElementById("installed-bot-list");
+  if (!list) return;
+  list.innerHTML = "";
+  serverBotsCache.forEach((b) => {
+    const li = document.createElement("li");
+    li.className = "member-item";
+    li.innerHTML = `
+      <img src="${b.avatar_url || DEFAULT_AVATAR}" alt="" />
+      <span class="member-name">${b.display_name} (@${b.username})</span>
+      <span class="bot-badge">${b.tag}</span>
+      <button class="btn-danger btn-xs" onclick="removeBot(${b.id})">✕</button>
+    `;
+    list.appendChild(li);
+  });
+}
+
+window.removeBot = async (botId) => {
+  await fetch("/api", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "delete_bot", botId }),
+  });
+  if (activeServer) {
+    await loadServerBots(activeServer.id);
+    await loadServerMembers(activeServer.id);
+  }
+};
+
+document.getElementById("btn-server-bots").onclick = async () => {
+  if (!activeServer) return;
+  await loadServerBots(activeServer.id);
+  document.getElementById("bot-modal").classList.remove("hidden");
+  refreshIcons();
+};
+document.getElementById("btn-close-bot-modal").onclick = () =>
+  document.getElementById("bot-modal").classList.add("hidden");
+
+document.getElementById("upload-bot-zip").onchange = async (e) => {
+  const file = e.target.files[0];
+  const status = document.getElementById("bot-upload-status");
+  if (!file || !activeServer) return;
+
+  try {
+    const zip = await window.JSZip.loadAsync(file);
+    const manifestFile = zip.file("manifest.json");
+    const codeFile = zip.file("bot.js");
+    if (!manifestFile || !codeFile) return (status.textContent = "Zip must contain manifest.json and bot.js!");
+
+    const manifest = JSON.parse(await manifestFile.async("string"));
+    const code = await codeFile.async("string");
+    let avatarData = manifest.avatar_url || "";
+    const avatarName = manifest.avatar || "avatar.png";
+    if (zip.file(avatarName)) {
+      const b64 = await zip.file(avatarName).async("base64");
+      avatarData = `data:image/png;base64,${b64}`;
+    }
+
+    const extraFiles = {};
+    for (const [path, entry] of Object.entries(zip.files)) {
+      if (!entry.dir && path !== "manifest.json" && path !== "bot.js" && path !== avatarName) {
+        extraFiles[path] = await entry.async("string");
+      }
+    }
+
+    const res = await fetch("/api", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "upload_bot",
+        roomId: activeServer.id,
+        username: currentUser,
+        botUsername: (manifest.username || "daedelos-bot").toLowerCase().replace(/[^a-z0-9_-]/g, ""),
+        displayName: manifest.display_name || manifest.username || "Daedelos Bot",
+        tag: manifest.tag || "BOT",
+        avatarUrl: avatarData,
+        code,
+        extraFiles: JSON.stringify(extraFiles),
+      }),
+    });
+
+    status.textContent = res.ok ? `Bot "${manifest.display_name}" installed!` : "Failed to upload bot.";
+    await loadServerBots(activeServer.id);
+    await loadServerMembers(activeServer.id);
+  } catch (err) {
+    status.textContent = "Invalid zip package: " + err.message;
+  }
+};
+
+document.getElementById("btn-download-example-bot").onclick = async () => {
+  const zip = new window.JSZip();
+  zip.file("manifest.json", JSON.stringify({ username: "crimson_guard", display_name: "Crimson Guard", tag: "MOD BOT" }, null, 2));
+  zip.file("bot.js", `module.exports = {
+  onMemberJoin(api) {
+    api.embed({ title: "Welcome to " + api.server.name + "!", description: "Glad to have @" + api.user + " here. Type !bothelp for commands." });
+  },
+  onMessage(api) {
+    const msg = api.content.toLowerCase();
+    if (msg === "!bothelp") {
+      api.embed({
+        title: "Crimson Guard Commands",
+        description: "Available commands:",
+        fields: [
+          { name: "!roll", value: "Roll 1-100" },
+          { name: "!coin", value: "Flip a coin" },
+          { name: "!serverinfo", value: "Server stats" }
+        ]
+      });
+    } else if (msg === "!roll") {
+      api.send("@" + api.sender + " rolled **" + (Math.floor(Math.random() * 100) + 1) + "**!");
+    } else if (msg === "!coin") {
+      api.send("@" + api.sender + " flipped **" + (Math.random() > 0.5 ? "HEADS" : "TAILS") + "**!");
+    } else if (msg === "!serverinfo") {
+      api.embed({ title: api.server.name, fields: [{ name: "Owner", value: "@" + api.server.owner }, { name: "Members", value: String(api.server.members.split(",").length) }] });
+    }
+  }
+};`);
+
+  const blob = await zip.generateAsync({ type: "blob" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "daedelos-example-bot.zip";
+  a.click();
+};
+
+async function runServerBots(eventName, payload) {
+  if (!activeServer) return;
+  if (serverBotsCache.length === 0) await loadServerBots(activeServer.id);
+
+  for (const bot of serverBotsCache) {
+    try {
+      const mod = { exports: {} };
+      new Function("module", "exports", bot.code)(mod, mod.exports);
+      const handler = mod.exports[eventName];
+      if (typeof handler !== "function") continue;
+
+      const api = {
+        ...payload,
+        server: activeServer,
+        channel: activeChat?.channel || null,
+        files: JSON.parse(bot.extra_files || "{}"),
+        send: async (text) => {
+          await fetch("/api", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "send",
+              sender: bot.display_name,
+              roomId: activeServer.id,
+              channelId: activeChat?.channel?.id || null,
+              content: String(text),
+              botTag: bot.tag,
+              botAvatar: bot.avatar_url,
+            }),
+          });
+          await loadMessages(true);
+        },
+        embed: async (embedObj) => {
+          await fetch("/api", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              action: "send",
+              sender: bot.display_name,
+              roomId: activeServer.id,
+              channelId: activeChat?.channel?.id || null,
+              content: "",
+              botTag: bot.tag,
+              botAvatar: bot.avatar_url,
+              embedJson: JSON.stringify(embedObj),
+            }),
+          });
+          await loadMessages(true);
+        },
+      };
+      await handler(api);
+    } catch (err) {
+      console.error(`Bot [${bot.username}] error:`, err);
+    }
+  }
+}
+// --- MODALS (ROOMS, CHANNELS, INVITES, FRIENDS) ---
 const openRoomModal = () => document.getElementById("room-modal").classList.remove("hidden");
 document.getElementById("btn-open-room-modal").onclick = openRoomModal;
 document.getElementById("btn-open-room-modal-top").onclick = openRoomModal;
@@ -288,7 +676,7 @@ document.getElementById("btn-create-room").onclick = async () => {
 };
 
 window.openChannelModal = (kind = "text") => {
-  if (!activeServer) return;
+  if (!activeServer || activeServer.owner !== currentUser) return;
   document.getElementById("channel-kind").value = kind;
   document.getElementById("channel-modal").classList.remove("hidden");
 };
@@ -366,6 +754,7 @@ function openDM(username) {
   activeChat = { type: "dm", target: username };
   lastMessageSignature = "";
   document.getElementById("chat-with-title").textContent = username;
+  document.getElementById("header-icon-wrap").innerHTML = `<i data-lucide="at-sign" class="muted-icon"></i>`;
   document.getElementById("call-controls").classList.remove("hidden");
   document.getElementById("btn-view-profile").classList.remove("hidden");
   document.getElementById("message-form").classList.remove("hidden");
@@ -378,6 +767,7 @@ function openGroup(room) {
   activeChat = { type: "group", room };
   lastMessageSignature = "";
   document.getElementById("chat-with-title").textContent = `${room.name} (${room.members})`;
+  document.getElementById("header-icon-wrap").innerHTML = `<i data-lucide="users" class="muted-icon"></i>`;
   document.getElementById("call-controls").classList.remove("hidden");
   document.getElementById("btn-view-profile").classList.add("hidden");
   document.getElementById("message-form").classList.remove("hidden");
@@ -385,6 +775,7 @@ function openGroup(room) {
   refreshSidebar();
   loadMessages(true);
 }
+
 // --- PROFILE VIEWER & FILE UPLOAD CUSTOMIZER ---
 async function openProfileModal(username) {
   const res = await fetch(`/api?action=profile&username=${username}`);
@@ -454,11 +845,39 @@ document.getElementById("btn-save-profile").onclick = async () => {
   if (activeChat) loadMessages(true);
   openProfileModal(currentUser);
 };
-
-// --- DISCORD MESSAGES, @MENTIONS & OWNER /COMMANDS ---
+// --- MESSAGES, MEDIA, CUSTOM EMOJIS, EMBEDS & @MENTIONS ---
 function formatMessageHTML(text) {
-  const escaped = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  return escaped.replace(/(@[a-z0-9_]+)/gi, '<span class="mention-tag" onclick="openProfileModal(\'$1\'.slice(1))">$1</span>');
+  let html = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  html = html.replace(/(@[a-z0-9_]+)/gi, '<span class="mention-tag" onclick="openProfileModal(\'$1\'.slice(1))">$1</span>');
+  html = html.replace(/:([a-z0-9_]+):/gi, (full, code) => {
+    const found = serverEmojisCache.find((e) => e.name === code.toLowerCase());
+    return found ? `<img class="inline-custom-emoji" src="${found.image_url}" title=":${found.name}:" alt=":${found.name}:" />` : full;
+  });
+  return html;
+}
+
+function renderMediaHTML(url) {
+  if (!url) return "";
+  if (url.startsWith("data:video/")) return `<video class="msg-media" src="${url}" controls></video>`;
+  if (url.startsWith("data:audio/")) return `<audio src="${url}" controls style="margin-top:6px;"></audio>`;
+  return `<img class="msg-media" src="${url}" alt="attachment" />`;
+}
+
+function renderEmbedHTML(embedStr) {
+  if (!embedStr) return "";
+  try {
+    const emb = JSON.parse(embedStr);
+    const fieldsHTML = (emb.fields || [])
+      .map((f) => `<div class="bot-embed-field"><strong>${f.name}</strong><span>${f.value}</span></div>`)
+      .join("");
+    return `<div class="bot-embed">
+      ${emb.title ? `<div class="bot-embed-title">${emb.title}</div>` : ""}
+      ${emb.description ? `<div class="bot-embed-desc">${emb.description}</div>` : ""}
+      ${fieldsHTML ? `<div class="bot-embed-fields">${fieldsHTML}</div>` : ""}
+    </div>`;
+  } catch {
+    return "";
+  }
 }
 
 function formatTimestamp(ts) {
@@ -479,13 +898,9 @@ function showSystemNotice(text) {
 async function loadMessages(forceRender = false) {
   if (!activeChat) return;
   let query = "";
-  if (activeChat.type === "channel") {
-    query = `action=messages&channelId=${activeChat.channel.id}`;
-  } else if (activeChat.type === "group") {
-    query = `action=messages&roomId=${activeChat.room.id}`;
-  } else {
-    query = `action=messages&u1=${currentUser}&u2=${activeChat.target}`;
-  }
+  if (activeChat.type === "channel") query = `action=messages&channelId=${activeChat.channel.id}`;
+  else if (activeChat.type === "group") query = `action=messages&roomId=${activeChat.room.id}`;
+  else query = `action=messages&u1=${currentUser}&u2=${activeChat.target}`;
 
   const res = await fetch(`/api?${query}`);
   const data = await res.json();
@@ -500,26 +915,29 @@ async function loadMessages(forceRender = false) {
 
   msgs.forEach((m) => {
     const row = document.createElement("div");
-    const isMe = m.sender === currentUser;
-    const mentionsMe = m.content.toLowerCase().includes(`@${currentUser}`);
+    const isBot = Boolean(m.bot_tag);
+    const isMe = !isBot && m.sender === currentUser;
+    const mentionsMe = (m.content || "").toLowerCase().includes(`@${currentUser}`);
     const displayName = m.display_name || m.sender;
-    const avatarSrc = m.avatar_url || DEFAULT_AVATAR;
+    const avatarSrc = isBot ? (m.bot_avatar || DEFAULT_AVATAR) : (m.avatar_url || DEFAULT_AVATAR);
 
     row.className = `msg-row ${mentionsMe && !isMe ? "mentioned-me" : ""}`;
     row.innerHTML = `
-      <img class="msg-avatar" src="${avatarSrc}" onclick="openProfileModal('${m.sender}')" alt="" />
+      <img class="msg-avatar" src="${avatarSrc}" ${!isBot ? `onclick="openProfileModal('${m.sender}')"` : ""} alt="" />
       <div class="msg-body">
         <div class="msg-header">
-          <span class="msg-author ${isMe ? "is-me" : ""}" onclick="openProfileModal('${m.sender}')">${displayName}</span>
-          <span class="msg-time">@${m.sender} • ${formatTimestamp(m.created_at)}</span>
+          <span class="msg-author ${isMe ? "is-me" : ""}" ${!isBot ? `onclick="openProfileModal('${m.sender}')"` : ""}>${displayName}</span>
+          ${isBot ? `<span class="bot-badge">${m.bot_tag}</span>` : ""}
+          <span class="msg-time">${isBot ? "" : `@${m.sender} • `}${formatTimestamp(m.created_at)}</span>
         </div>
-        <div class="msg-text">${formatMessageHTML(m.content)}</div>
+        ${m.content ? `<div class="msg-text">${formatMessageHTML(m.content)}</div>` : ""}
+        ${renderMediaHTML(m.media_url)}
+        ${renderEmbedHTML(m.embed_json)}
       </div>`;
     feed.appendChild(row);
   });
   feed.scrollTop = feed.scrollHeight;
 }
-
 const msgInput = document.getElementById("message-input");
 const mentionPopup = document.getElementById("mention-popup");
 
@@ -551,12 +969,34 @@ msgInput.addEventListener("input", () => {
   mentionPopup.classList.remove("hidden");
 });
 
+async function sendChatPayload(content, mediaUrl) {
+  if (!activeChat) return;
+  await fetch("/api", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action: "send",
+      sender: currentUser,
+      receiver: activeChat.type === "dm" ? activeChat.target : "",
+      roomId: activeChat.room ? activeChat.room.id : null,
+      channelId: activeChat.channel ? activeChat.channel.id : null,
+      content: content || "",
+      mediaUrl: mediaUrl || "",
+    }),
+  });
+  await loadMessages(true);
+  if (activeServer && content) await runServerBots("onMessage", { sender: currentUser, content });
+}
+
 document.getElementById("message-form").onsubmit = async (e) => {
   e.preventDefault();
   const content = msgInput.value.trim();
-  if (!content || !activeChat) return;
+  const media = pendingChatMedia;
+  if ((!content && !media) || !activeChat) return;
 
   msgInput.value = "";
+  pendingChatMedia = "";
+  document.getElementById("media-preview-bar").classList.add("hidden");
   mentionPopup.classList.add("hidden");
 
   if (content.startsWith("/") && activeChat.room) {
@@ -579,20 +1019,9 @@ document.getElementById("message-form").onsubmit = async (e) => {
     return;
   }
 
-  await fetch("/api", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      action: "send",
-      sender: currentUser,
-      receiver: activeChat.type === "dm" ? activeChat.target : "",
-      roomId: activeChat.room ? activeChat.room.id : null,
-      channelId: activeChat.channel ? activeChat.channel.id : null,
-      content,
-    }),
-  });
-  loadMessages(true);
+  await sendChatPayload(content, media);
 };
+
 // --- PEERJS VOICE, VIDEO & SCREEN SHARE ---
 function initPeer() {
   peer = new Peer(PEER_PREFIX + currentUser);
