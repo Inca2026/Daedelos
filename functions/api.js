@@ -43,6 +43,14 @@ export async function onRequestGet(context) {
     return Response.json({ channels: results || [] });
   }
 
+  if (action === "emojis") {
+    const roomId = url.searchParams.get("roomId");
+    const { results } = await env.DB.prepare(
+      "SELECT * FROM emojis WHERE room_id = ? ORDER BY id ASC"
+    ).bind(roomId).all();
+    return Response.json({ emojis: results || [] });
+  }
+
   if (action === "bots") {
     const roomId = url.searchParams.get("roomId");
     const { results } = await env.DB.prepare(
@@ -72,26 +80,22 @@ export async function onRequestGet(context) {
   if (action === "messages") {
     const roomId = url.searchParams.get("roomId");
     const channelId = url.searchParams.get("channelId");
+    const cols = "m.id, m.sender, m.content, m.created_at, m.bot_tag, m.bot_avatar, m.embed_json, m.media_url, m.media_type, u.display_name, u.avatar_url";
     if (channelId && channelId !== "null") {
       const { results } = await env.DB.prepare(
-        `SELECT m.id, m.sender, m.content, m.created_at, m.bot_tag, m.bot_avatar, m.embed_json, u.display_name, u.avatar_url
-         FROM messages m LEFT JOIN users u ON m.sender = u.username
-         WHERE m.channel_id = ? ORDER BY m.id ASC LIMIT 100`
+        `SELECT ${cols} FROM messages m LEFT JOIN users u ON m.sender = u.username WHERE m.channel_id = ? ORDER BY m.id ASC LIMIT 100`
       ).bind(channelId).all();
       return Response.json({ messages: results || [] });
     } else if (roomId && roomId !== "null") {
       const { results } = await env.DB.prepare(
-        `SELECT m.id, m.sender, m.content, m.created_at, m.bot_tag, m.bot_avatar, m.embed_json, u.display_name, u.avatar_url
-         FROM messages m LEFT JOIN users u ON m.sender = u.username
-         WHERE m.room_id = ? AND m.channel_id IS NULL ORDER BY m.id ASC LIMIT 100`
+        `SELECT ${cols} FROM messages m LEFT JOIN users u ON m.sender = u.username WHERE m.room_id = ? AND m.channel_id IS NULL ORDER BY m.id ASC LIMIT 100`
       ).bind(roomId).all();
       return Response.json({ messages: results || [] });
     } else {
       const u1 = url.searchParams.get("u1");
       const u2 = url.searchParams.get("u2");
       const { results } = await env.DB.prepare(
-        `SELECT m.id, m.sender, m.receiver, m.content, m.created_at, m.bot_tag, m.bot_avatar, m.embed_json, u.display_name, u.avatar_url
-         FROM messages m LEFT JOIN users u ON m.sender = u.username
+        `SELECT ${cols} FROM messages m LEFT JOIN users u ON m.sender = u.username
          WHERE m.room_id IS NULL AND ((m.sender = ? AND m.receiver = ?) OR (m.sender = ? AND m.receiver = ?))
          ORDER BY m.id ASC LIMIT 100`
       ).bind(u1, u2, u2, u1).all();
@@ -174,6 +178,21 @@ export async function onRequestPost(context) {
     if (!room || room.owner !== body.username) return Response.json({ error: "Owner only" }, { status: 403 });
     await env.DB.prepare("INSERT INTO channels (room_id, name, kind) VALUES (?, ?, ?)")
       .bind(body.roomId, body.name, body.kind).run();
+    return Response.json({ ok: true });
+  }
+
+  if (body.action === "add_emoji") {
+    const room = await env.DB.prepare("SELECT owner FROM rooms WHERE id = ?").bind(body.roomId).first();
+    if (!room || room.owner !== body.username) return Response.json({ error: "Owner only" }, { status: 403 });
+    const cleanName = body.name.toLowerCase().replace(/[^a-z0-9_]/g, "");
+    if (!cleanName) return Response.json({ error: "Invalid emoji name" }, { status: 400 });
+    await env.DB.prepare("INSERT INTO emojis (room_id, name, image_url) VALUES (?, ?, ?)")
+      .bind(body.roomId, cleanName, body.imageUrl).run();
+    return Response.json({ ok: true });
+  }
+
+  if (body.action === "delete_emoji") {
+    await env.DB.prepare("DELETE FROM emojis WHERE id = ?").bind(body.emojiId).run();
     return Response.json({ ok: true });
   }
 
@@ -261,7 +280,7 @@ export async function onRequestPost(context) {
 
   if (body.action === "send") {
     await env.DB.prepare(
-      "INSERT INTO messages (sender, receiver, content, room_id, channel_id, bot_tag, bot_avatar, embed_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+      "INSERT INTO messages (sender, receiver, content, room_id, channel_id, bot_tag, bot_avatar, embed_json, media_url, media_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).bind(
       body.sender,
       body.receiver || "",
@@ -270,7 +289,9 @@ export async function onRequestPost(context) {
       body.channelId || null,
       body.botTag || "",
       body.botAvatar || "",
-      body.embedJson || ""
+      body.embedJson || "",
+      body.mediaUrl || "",
+      body.mediaType || ""
     ).run();
     return Response.json({ ok: true });
   }
