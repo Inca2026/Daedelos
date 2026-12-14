@@ -80,7 +80,7 @@ export async function onRequestGet(context) {
   if (action === "messages") {
     const roomId = url.searchParams.get("roomId");
     const channelId = url.searchParams.get("channelId");
-    const cols = "m.id, m.sender, m.content, m.created_at, m.bot_tag, m.bot_avatar, m.embed_json, m.media_url, m.media_type, u.display_name, u.avatar_url";
+    const cols = "m.id, m.sender, m.content, m.media_url, m.created_at, m.bot_tag, m.bot_avatar, m.embed_json, u.display_name, u.avatar_url";
     if (channelId && channelId !== "null") {
       const { results } = await env.DB.prepare(
         `SELECT ${cols} FROM messages m LEFT JOIN users u ON m.sender = u.username WHERE m.channel_id = ? ORDER BY m.id ASC LIMIT 100`
@@ -95,9 +95,7 @@ export async function onRequestGet(context) {
       const u1 = url.searchParams.get("u1");
       const u2 = url.searchParams.get("u2");
       const { results } = await env.DB.prepare(
-        `SELECT ${cols} FROM messages m LEFT JOIN users u ON m.sender = u.username
-         WHERE m.room_id IS NULL AND ((m.sender = ? AND m.receiver = ?) OR (m.sender = ? AND m.receiver = ?))
-         ORDER BY m.id ASC LIMIT 100`
+        `SELECT ${cols} FROM messages m LEFT JOIN users u ON m.sender = u.username WHERE m.room_id IS NULL AND ((m.sender = ? AND m.receiver = ?) OR (m.sender = ? AND m.receiver = ?)) ORDER BY m.id ASC LIMIT 100`
       ).bind(u1, u2, u2, u1).all();
       return Response.json({ messages: results || [] });
     }
@@ -112,9 +110,8 @@ export async function onRequestPost(context) {
   if (body.action === "register") {
     const hash = await hashPassword(body.password);
     try {
-      await env.DB.prepare(
-        "INSERT INTO users (username, password_hash, display_name) VALUES (?, ?, ?)"
-      ).bind(body.username, hash, body.username).run();
+      await env.DB.prepare("INSERT INTO users (username, password_hash, display_name) VALUES (?, ?, ?)")
+        .bind(body.username, hash, body.username).run();
       return Response.json({ username: body.username });
     } catch {
       return Response.json({ error: "Username already taken" }, { status: 400 });
@@ -123,17 +120,15 @@ export async function onRequestPost(context) {
 
   if (body.action === "login") {
     const hash = await hashPassword(body.password);
-    const user = await env.DB.prepare(
-      "SELECT username FROM users WHERE username = ? AND password_hash = ?"
-    ).bind(body.username, hash).first();
+    const user = await env.DB.prepare("SELECT username FROM users WHERE username = ? AND password_hash = ?")
+      .bind(body.username, hash).first();
     if (!user) return Response.json({ error: "Invalid credentials" }, { status: 401 });
     return Response.json({ username: user.username });
   }
 
   if (body.action === "update_profile") {
-    await env.DB.prepare(
-      "UPDATE users SET display_name = ?, bio = ?, avatar_url = ?, banner_url = ? WHERE username = ?"
-    ).bind(body.display_name, body.bio, body.avatar_url, body.banner_url, body.username).run();
+    await env.DB.prepare("UPDATE users SET display_name = ?, bio = ?, avatar_url = ?, banner_url = ? WHERE username = ?")
+      .bind(body.display_name, body.bio, body.avatar_url, body.banner_url, body.username).run();
     return Response.json({ ok: true });
   }
 
@@ -161,10 +156,8 @@ export async function onRequestPost(context) {
 
   if (body.action === "create_room") {
     const membersList = Array.from(new Set([body.owner, ...body.members])).join(",");
-    const info = await env.DB.prepare(
-      "INSERT INTO rooms (name, type, owner, members) VALUES (?, ?, ?, ?)"
-    ).bind(body.name, body.type, body.owner, membersList).run();
-
+    const info = await env.DB.prepare("INSERT INTO rooms (name, type, owner, members) VALUES (?, ?, ?, ?)")
+      .bind(body.name, body.type, body.owner, membersList).run();
     if (body.type === "server" && info.meta?.last_row_id) {
       const rid = info.meta.last_row_id;
       await env.DB.prepare("INSERT INTO channels (room_id, name, kind) VALUES (?, 'general', 'text')").bind(rid).run();
@@ -184,15 +177,8 @@ export async function onRequestPost(context) {
   if (body.action === "add_emoji") {
     const room = await env.DB.prepare("SELECT owner FROM rooms WHERE id = ?").bind(body.roomId).first();
     if (!room || room.owner !== body.username) return Response.json({ error: "Owner only" }, { status: 403 });
-    const cleanName = body.name.toLowerCase().replace(/[^a-z0-9_]/g, "");
-    if (!cleanName) return Response.json({ error: "Invalid emoji name" }, { status: 400 });
     await env.DB.prepare("INSERT INTO emojis (room_id, name, image_url) VALUES (?, ?, ?)")
-      .bind(body.roomId, cleanName, body.imageUrl).run();
-    return Response.json({ ok: true });
-  }
-
-  if (body.action === "delete_emoji") {
-    await env.DB.prepare("DELETE FROM emojis WHERE id = ?").bind(body.emojiId).run();
+      .bind(body.roomId, body.name, body.imageUrl).run();
     return Response.json({ ok: true });
   }
 
@@ -202,13 +188,8 @@ export async function onRequestPost(context) {
     await env.DB.prepare(
       "INSERT INTO bots (room_id, username, display_name, tag, avatar_url, code, extra_files) VALUES (?, ?, ?, ?, ?, ?, ?)"
     ).bind(
-      body.roomId,
-      body.botUsername,
-      body.displayName || body.botUsername,
-      (body.tag || "BOT").toUpperCase().slice(0, 8),
-      body.avatarUrl || "",
-      body.code,
-      body.extraFiles || "{}"
+      body.roomId, body.botUsername, body.displayName || body.botUsername,
+      (body.tag || "BOT").toUpperCase().slice(0, 8), body.avatarUrl || "", body.code, body.extraFiles || "{}"
     ).run();
     return Response.json({ ok: true });
   }
@@ -221,9 +202,7 @@ export async function onRequestPost(context) {
   if (body.action === "invite_room") {
     const room = await env.DB.prepare("SELECT members FROM rooms WHERE id = ?").bind(body.roomId).first();
     const userExists = await env.DB.prepare("SELECT username FROM users WHERE username = ?").bind(body.invitee).first();
-    if (!room) return Response.json({ error: "Server not found" }, { status: 404 });
-    if (!userExists) return Response.json({ error: "User does not exist" }, { status: 404 });
-
+    if (!room || !userExists) return Response.json({ error: "User or server not found" }, { status: 404 });
     const updated = Array.from(new Set([...room.members.split(",").map((m) => m.trim()), body.invitee])).join(",");
     await env.DB.prepare("UPDATE rooms SET members = ? WHERE id = ?").bind(updated, body.roomId).run();
     return Response.json({ ok: true });
@@ -231,67 +210,45 @@ export async function onRequestPost(context) {
 
   if (body.action === "server_command") {
     const room = await env.DB.prepare("SELECT * FROM rooms WHERE id = ?").bind(body.roomId).first();
-    if (!room) return Response.json({ error: "Room not found" }, { status: 404 });
-    if (room.owner !== body.sender) return Response.json({ error: "Only the server owner can run commands." }, { status: 403 });
-
+    if (!room || room.owner !== body.sender) return Response.json({ error: "Owner only" }, { status: 403 });
     const [cmd, ...args] = body.command.trim().split(/\s+/);
     const argStr = args.join(" ");
 
     if (cmd === "/kick") {
       const target = (args[0] || "").toLowerCase().replace(/^@/, "");
-      if (!target || target === room.owner) return Response.json({ error: "Invalid kick target." }, { status: 400 });
+      if (!target || target === room.owner) return Response.json({ error: "Invalid target" }, { status: 400 });
       const filtered = room.members.split(",").map((m) => m.trim()).filter((m) => m && m !== target).join(",");
       await env.DB.prepare("UPDATE rooms SET members = ? WHERE id = ?").bind(filtered, body.roomId).run();
-      return Response.json({ notice: `Kicked @${target} from the server.` });
+      return Response.json({ notice: `Kicked @${target}.` });
     }
-
     if (cmd === "/invite") {
       const target = (args[0] || "").toLowerCase().replace(/^@/, "");
       const u = await env.DB.prepare("SELECT username FROM users WHERE username = ?").bind(target).first();
       if (!u) return Response.json({ error: `User @${target} not found.` }, { status: 404 });
       const updated = Array.from(new Set([...room.members.split(",").map((m) => m.trim()), target])).join(",");
       await env.DB.prepare("UPDATE rooms SET members = ? WHERE id = ?").bind(updated, body.roomId).run();
-      return Response.json({ notice: `Invited @${target} to ${room.name}.` });
+      return Response.json({ notice: `Invited @${target}.` });
     }
-
     if (cmd === "/rename") {
-      if (!argStr) return Response.json({ error: "Provide a new server name." }, { status: 400 });
+      if (!argStr) return Response.json({ error: "Provide a name." }, { status: 400 });
       await env.DB.prepare("UPDATE rooms SET name = ? WHERE id = ?").bind(argStr, body.roomId).run();
       return Response.json({ notice: `Server renamed to "${argStr}".` });
     }
-
     if (cmd === "/clear") {
-      if (body.channelId) {
-        await env.DB.prepare("DELETE FROM messages WHERE channel_id = ?").bind(body.channelId).run();
-      } else {
-        await env.DB.prepare("DELETE FROM messages WHERE room_id = ?").bind(body.roomId).run();
-      }
-      return Response.json({ notice: "Channel messages cleared." });
+      if (body.channelId) await env.DB.prepare("DELETE FROM messages WHERE channel_id = ?").bind(body.channelId).run();
+      else await env.DB.prepare("DELETE FROM messages WHERE room_id = ?").bind(body.roomId).run();
+      return Response.json({ notice: "Messages cleared." });
     }
-
-    if (cmd === "/help") {
-      return Response.json({
-        notice: "Owner Commands: /invite @user | /kick @user | /rename New Name | /clear | /help",
-      });
-    }
-
-    return Response.json({ error: `Unknown command: ${cmd}. Try /help` }, { status: 400 });
+    if (cmd === "/help") return Response.json({ notice: "Commands: /invite @user | /kick @user | /rename Name | /clear" });
+    return Response.json({ error: `Unknown command: ${cmd}` }, { status: 400 });
   }
 
   if (body.action === "send") {
     await env.DB.prepare(
-      "INSERT INTO messages (sender, receiver, content, room_id, channel_id, bot_tag, bot_avatar, embed_json, media_url, media_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      "INSERT INTO messages (sender, receiver, content, media_url, room_id, channel_id, bot_tag, bot_avatar, embed_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).bind(
-      body.sender,
-      body.receiver || "",
-      body.content || "",
-      body.roomId || null,
-      body.channelId || null,
-      body.botTag || "",
-      body.botAvatar || "",
-      body.embedJson || "",
-      body.mediaUrl || "",
-      body.mediaType || ""
+      body.sender, body.receiver || "", body.content || "", body.mediaUrl || "",
+      body.roomId || null, body.channelId || null, body.botTag || "", body.botAvatar || "", body.embedJson || ""
     ).run();
     return Response.json({ ok: true });
   }
