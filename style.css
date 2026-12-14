@@ -212,3 +212,18 @@ button { cursor: pointer; border: none; border-radius: 8px; padding: 0.65rem 1re
 .upload-btn { flex: 1; background: var(--bg-elevated); border: 1px dashed var(--border-subtle); padding: 0.6rem; border-radius: 8px; font-size: 0.8rem; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 0.4rem; }
 .upload-btn:hover { border-color: var(--red-primary); color: var(--red-bright); }
 code { background: var(--bg-rail); padding: 2px 5px; border-radius: 4px; font-size: 0.8rem; color: #fda4af; }
+/* SERVER SETTINGS MODAL & /COMMANDS CARD */
+.settings-modal-card { max-width: 470px; }
+.settings-tabs { display: flex; gap: 4px; background: var(--bg-rail); padding: 4px; border-radius: 8px; border: 1px solid var(--border-subtle); }
+.settings-tab { flex: 1; background: transparent; color: var(--text-muted); padding: 0.45rem; font-size: 0.8rem; border-radius: 6px; }
+.settings-tab.active { background: var(--red-primary); color: white; }
+.settings-pane { display: flex; flex-direction: column; gap: 0.65rem; }
+
+.picker-header { padding: 0.55rem 0.75rem; background: var(--bg-dock); border-bottom: 1px solid var(--border-subtle); font-size: 0.7rem; font-weight: 800; color: var(--text-muted); letter-spacing: 0.8px; }
+.emoji-tile { position: relative; }
+.emoji-del { position: absolute; top: 2px; right: 2px; background: var(--red-dark); color: white; font-size: 0.6rem; padding: 1px 4px; border-radius: 4px; }
+
+.cmd-card { margin: 0.5rem 1.35rem; background: var(--bg-sidebar); border: 1px solid var(--border-subtle); border-left: 4px solid var(--red-primary); border-radius: 8px; padding: 0.85rem 1rem; display: flex; flex-direction: column; gap: 0.65rem; animation: msgSlide 0.2s ease-out; }
+.cmd-group-title { font-size: 0.75rem; font-weight: 800; color: var(--red-bright); text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 3px; }
+.cmd-item { font-size: 0.84rem; color: var(--text-main); padding: 2px 0; }
+.cmd-item code { margin-right: 6px; }
